@@ -54,6 +54,34 @@ function abaOdometro() {
   };
 }
 
+// A aba Histórico, que é de onde sai "esta competência está fechada".
+// Começa vazia: as leituras desta suíte são do período aberto, e o que se mede
+// aqui é a edição da leitura, não o portão do mês fechado (suíte própria).
+let HISTORICO = [];
+function abaHistorico() {
+  return {
+    getLastRow: function () { return HISTORICO.length + 1; },
+    getLastColumn: function () { return 6; },
+    getMaxColumns: function () { return 6; },
+    getRange: function (linha, coluna, nL, nC) {
+      nL = nL || 1; nC = nC || 1;
+      return {
+        getValues: function () {
+          const saida = [];
+          for (let i = 0; i < nL; i++) {
+            saida.push(HISTORICO[linha - 2 + i].slice(coluna - 1, coluna - 1 + nC));
+          }
+          return saida;
+        },
+        getDisplayValues: function () {
+          return this.getValues().map(l => l.map(x => String(x == null ? '' : x)));
+        },
+        setValue: function (v) { HISTORICO[linha - 2][coluna - 1] = v; return this; },
+      };
+    },
+  };
+}
+
 const ctx = {
   console: { log: () => {}, error: () => {} },
   PropertiesService: { getDocumentProperties: () => ({ getProperty: () => null, setProperty: () => {} }),
@@ -87,13 +115,27 @@ vm.runInContext(fs.readFileSync('Codigo.gs', 'utf8') + `
   mesCompetenciaDaData_ = function () { return '2026-09'; };
   timezone_ = function () { return 'America/Sao_Paulo'; };
   emailContextoAtual_ = function () { return 'fulano@giassi.com.br'; };
-  aba_ = function () { return __aba(); };
-  ss_ = function () { return { getSheetByName: function () { return __aba(); } }; };
+  // Duplê por NOME. Devolver a aba de odômetro para qualquer nome fazia
+  // competenciasFechadas_ ler leituras de KM como se fossem competências
+  // fechadas — duplê que responde tudo com a mesma aba é como uma prova passa
+  // pelo motivo errado.
+  // O re-selo do lacre e a montagem do snapshot tem suite propria
+  // (conferir_km_mes_fechado.js), que usa planilha completa. Aqui eles sao
+  // duples: esta suite mede a EDICAO da leitura.
+  snapshotIntegridadeBase_ = function () { return { '2026-09': { hash: 'hash-novo-de-setembro' } }; };
+  garantirColunas_ = function () {};
+  invalidarCacheSaude_ = function () {};
+  aba_ = function (n) { return __abaPorNome(n); };
+  ss_ = function () { return { getSheetByName: function (n) { return __abaPorNome(n); } }; };
   mapaVeiculosPorPlaca_ = function () { return { 'SXN 4J64': { descricao: 'COSTELATION',
     centro: 'Loja 05', categoria: 'Carreta Normal' } }; };
 `, ctx);
 ctx.__diario = diario;
 ctx.__aba = abaOdometro;
+ctx.__abaPorNome = function (nome) {
+  if (nome === ctx.ABAS.HISTORICO) return abaHistorico();
+  return abaOdometro();
+};
 ctx.__lockLivre = true;
 dia = vm.runInContext('(function (a, m, d) { return new Date(a, m - 1, d, 12, 0, 0, 0); })', ctx);
 
@@ -219,23 +261,49 @@ r = ctx.excluirLeituraOdometro_(ref('2026-10-27', 61978));
 ok('exclui uma', r.ok === true && base.filter(function (l) { return l[2] === 61978; }).length === 1);
 ok('e diz que havia duas', /2 leituras idênticas/.test(r.mensagem), r.mensagem);
 
-console.log('\n7. Período fechado tem lacre');
-// A competência 2026-10 vai de 26/09 a 25/10: 29/09 está ABERTO. A leitura
-// travada tem de ser anterior ao início do período, senão a prova passa
-// sem o lacre existir.
+console.log('\n7. Mês anterior: livre sem lacre, confirmação com lacre');
+// A competência 2026-10 vai de 26/09 a 25/10: 29/09 está ABERTO. A leitura de
+// 20/09 é anterior ao início do período — senão a prova mediria o período
+// aberto e passaria sem o portão existir.
+//
+// V4.50: o que decide não é o calendário, é o LACRE. Antes isto recusava
+// qualquer data anterior ao período aberto e mandava reabrir o mês; mês passado
+// sem fechamento não tem nada a proteger, e recusar era atrito puro.
 resetar();
+HISTORICO = [];
 base.unshift([dia(2026, 9, 20), 'SXN 4J64', 57800]);
 ctx.invalidarCacheOdometro_();
 r = ctx.ajustarLeituraOdometro_(ref('2026-09-20', 57800), 57000);
-ok('não altera leitura de mês fechado', r.ok === false, JSON.stringify(r));
-ok('e manda reabrir o mês', /Reabra o mês/.test(r.mensagem), r.mensagem);
-ok('nada foi escrito', diario.escritas.length === 0);
+ok('mês anterior SEM lacre: altera direto', r.ok === true, JSON.stringify(r));
+ok('e não manda reabrir nada', !/[Rr]eabra/.test(r.mensagem), r.mensagem);
+ok('o KM novo foi escrito', diario.escritas.length === 1, JSON.stringify(diario.escritas));
+
+// Agora com lacre: a mesma leitura, a mesma data, resposta diferente.
+resetar();
+HISTORICO = [['2026-09', 1000, 10, 'hash-de-setembro', dia(2026, 10, 1), 'fechamento']];
+base.unshift([dia(2026, 9, 20), 'SXN 4J64', 57800]);
+ctx.invalidarCacheOdometro_();
+r = ctx.ajustarLeituraOdometro_(ref('2026-09-20', 57800), 57000);
+ok('mês FECHADO: pergunta antes', r.ok === false && r.mesFechado === true, JSON.stringify(r));
+ok('nada foi escrito na pergunta', diario.escritas.length === 0, JSON.stringify(diario.escritas));
+ok('a explicação diz que R$ não muda', /Nenhum valor em R\$ muda/.test(r.mensagem), r.mensagem);
 r = ctx.excluirLeituraOdometro_(ref('2026-09-20', 57800));
-ok('nem exclui', r.ok === false && diario.apagadas.length === 0, JSON.stringify(r));
+ok('excluir também pergunta', r.ok === false && diario.apagadas.length === 0, JSON.stringify(r));
 ok('e a mensagem fala em excluir, não em alterar',
   /excluir a leitura/.test(r.mensagem), r.mensagem);
+
+// Confirmando, grava. O re-selo do lacre tem suíte própria
+// (conferir_km_mes_fechado.js); aqui o que importa é a leitura mudar.
+resetar();
+HISTORICO = [['2026-09', 1000, 10, 'hash-de-setembro', dia(2026, 10, 1), 'fechamento']];
+base.unshift([dia(2026, 9, 20), 'SXN 4J64', 57800]);
+ctx.invalidarCacheOdometro_();
+r = ctx.ajustarLeituraOdometro_(ref('2026-09-20', 57800), 57000, false, true);
+ok('confirmando, altera', r.ok === true && base[0][2] === 57000, JSON.stringify(r));
+
 ok('o primeiro dia do período aberto já pode', (function () {
   resetar();
+  HISTORICO = [];
   return ctx.ajustarLeituraOdometro_(ref('2026-09-29', 58256), 58300).ok === true;
 })(), '29/09 está dentro do período 26/09–25/10');
 

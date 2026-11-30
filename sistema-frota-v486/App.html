@@ -1822,15 +1822,29 @@
     google.script.run.withSuccessHandler(function (r) {
       // `kmAlto` é recusa que o usuário pode levantar: o servidor explica a
       // conta e pergunta. Sem este ramo, a única saída seria desistir.
-      if (r.kmAlto && confirm(r.mensagem + '\n\nGravar assim mesmo?')) {
+      // Duas recusas que o usuário pode levantar, e podem vir em sequência: KM
+      // alto e mês já fechado. Tratar só a primeira deixaria a segunda sem
+      // saída, que é o defeito que esta tela tinha até a V4.50.
+      if ((r.kmAlto || r.mesFechado) && confirm(r.mensagem + '\n\nGravar assim mesmo?')) {
         google.script.run.withSuccessHandler(function (r2) {
+          if ((r2.kmAlto || r2.mesFechado) && confirm(r2.mensagem + '\n\nGravar assim mesmo?')) {
+            google.script.run.withSuccessHandler(function (r3) {
+              abrirHistoricoAbastecimento('');
+              avisoHistorico(r3.mensagem, r3.ok);
+            }).withFailureHandler(function (e3) {
+              abrirHistoricoAbastecimento('');
+              avisoHistorico(e3.message, false);
+            }).webAjustarOdometro(TOKEN, { placa: HIST_ABAST.placa, data: l.dataIso, km: l.km },
+              Number(novo), true, true);
+            return;
+          }
           abrirHistoricoAbastecimento('');
           avisoHistorico(r2.mensagem, r2.ok);
         }).withFailureHandler(function (e2) {
           abrirHistoricoAbastecimento('');
           avisoHistorico(e2.message, false);
         }).webAjustarOdometro(TOKEN, { placa: HIST_ABAST.placa, data: l.dataIso, km: l.km },
-          Number(novo), true);
+          Number(novo), r.kmAlto === true, r.mesFechado === true);
         return;
       }
       abrirHistoricoAbastecimento('');
@@ -2286,11 +2300,21 @@
       return;
     }
     el('saidaRel').innerHTML = '<div class="carregando">alterando a leitura…</div>';
-    google.script.run.withSuccessHandler(function (r) {
-      avisarEDesenhar(caixaLeitura(r));
-    }).withFailureHandler(function (e) {
-      avisarEDesenhar('<div class="erro-caixa">' + esc(e.message) + '</div>');
-    }).webAjustarOdometro(TOKEN, ref, Number(novo));
+    function enviarAjuste(alto, fechado) {
+      google.script.run.withSuccessHandler(function (r) {
+        // Recusa levantável: o servidor explica e pergunta. Pode vir KM alto e,
+        // depois dele, mês fechado — por isso a chamada é recursiva em vez de
+        // ter um nível fixo de aninhamento.
+        if ((r.kmAlto || r.mesFechado) && confirm(r.mensagem + '\n\nGravar assim mesmo?')) {
+          enviarAjuste(alto || r.kmAlto === true, fechado || r.mesFechado === true);
+          return;
+        }
+        avisarEDesenhar(caixaLeitura(r));
+      }).withFailureHandler(function (e) {
+        avisarEDesenhar('<div class="erro-caixa">' + esc(e.message) + '</div>');
+      }).webAjustarOdometro(TOKEN, ref, Number(novo), alto === true, fechado === true);
+    }
+    enviarAjuste(false, false);
   }
 
   function excluirLeitura(i) {
@@ -2300,10 +2324,18 @@
       ' (' + ref.km + ' KM)?\n\nFica registrada no Log, mas não volta pela tela.')) return;
     el('saidaRel').innerHTML = '<div class="carregando">excluindo a leitura…</div>';
     google.script.run.withSuccessHandler(function (r) {
+      if (r.mesFechado && confirm(r.mensagem + '\n\nExcluir assim mesmo?')) {
+        google.script.run.withSuccessHandler(function (r2) {
+          avisarEDesenhar(caixaLeitura(r2));
+        }).withFailureHandler(function (e2) {
+          avisarEDesenhar('<div class="erro-caixa">' + esc(e2.message) + '</div>');
+        }).webExcluirOdometro(TOKEN, ref, true);
+        return;
+      }
       avisarEDesenhar(caixaLeitura(r));
     }).withFailureHandler(function (e) {
       avisarEDesenhar('<div class="erro-caixa">' + esc(e.message) + '</div>');
-    }).webExcluirOdometro(TOKEN, ref);
+    }).webExcluirOdometro(TOKEN, ref, false);
   }
 
   /**

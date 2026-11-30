@@ -682,7 +682,7 @@ const BLOQUEIO_LOGIN_SEGUNDOS_ = 600;
 const PREFIXO_FALHA_LOGIN_ = 'LOGIN_FAIL_V46_';
 
 /** Blindagem operacional V4: saúde, autorreparo e backups sem abrir o editor. */
-const VERSAO_SISTEMA = '4.49.0';
+const VERSAO_SISTEMA = '4.50.0';
 const PASTA_BACKUPS_SISTEMA_ = 'Backups Sistema Frota';
 const PREFIXO_BACKUP_SISTEMA_ = 'Sistema_Frota_BACKUP_';
 const MAX_BACKUPS_SISTEMA_ = 30;
@@ -13816,20 +13816,86 @@ function localizarLeituraOdometro_(ref) {
 }
 
 /**
- * Leitura de periodo ja fechado nao se mexe por aqui.
+ * O que a data de uma leitura permite: mexer livre, ou mexer com confirmacao.
  *
- * O mesmo lacre dos lancamentos: o KM entra no consumo e no R$/km do mes, e
- * mexer nele depois do fechamento faria o Historico divergir do que foi
- * assinado. Reabrir o mes e o caminho, e a mensagem diz isso.
+ * V4.50. Antes isto recusava QUALQUER data anterior ao periodo aberto, mandando
+ * reabrir o mes. Duas coisas diferentes estavam colapsadas numa:
+ *
+ *  - mes anterior que NAO foi fechado nao tem lacre nenhum. Recusar era atrito
+ *    puro: nao havia nada para proteger;
+ *  - mes FECHADO tem lacre, e o KM entra nele ('O|data|placa|km').
+ *
+ * E mesmo no mes fechado a trava nao precisa ser a dos lancamentos. Corrigir um
+ * KM nao mexe em DINHEIRO: os lancamentos ficam intactos e o Total Geral do
+ * Historico nao muda. O que muda e o KM rodado e o que depende dele (km/L,
+ * R$/km) — e muda para o valor certo, que e o motivo da correcao.
+ *
+ * Uma leitura errada no fim do mes N erra DOIS meses: infla o N e desinfla o
+ * N+1, ou o contrario. Corrigir acerta os dois. Nao da para acertar so o mes
+ * seguinte, e a mensagem diz isso.
  */
-function recusarLeituraDePeriodoFechado_(dia) {
+function situacaoLeituraPeriodoAnterior_(dia) {
   const data = parseDataIsoEstrita_(dia);
-  if (!data) return null;
+  if (!data) return { livre: true };
   const periodo = periodoAtual_();
-  if (data >= periodo.inicio) return null;
-  return 'Esta leitura é de ' + formatarData_(data) + ', de um período já fechado (' +
-    mesCompetenciaDaData_(data) + '). Reabra o mês (Fechamento → Reabrir mês anterior) ' +
-    'antes de alterar o KM.';
+  if (data >= periodo.inicio) return { livre: true };
+  const mes = mesCompetenciaDaData_(data);
+  if (!competenciasFechadas_()[mes]) return { livre: true, anterior: mes, data: data };
+  return { livre: false, fechado: true, mes: mes, data: data };
+}
+
+/** O aviso do mes fechado. Dono unico: a recusa e o re-selo citam o mesmo mes. */
+function textoLeituraMesFechado_(situacao, acao) {
+  return 'Esta leitura é de ' + formatarData_(situacao.data) + ', dentro de ' + situacao.mes +
+    ', que já está fechado com lacre de integridade.\n\n' +
+    'Nenhum valor em R$ muda: os lançamentos ficam como estão e o Total Geral de ' +
+    situacao.mes + ' continua o mesmo. O que muda é o KM rodado de ' + situacao.mes +
+    ' e de ' + proximoMes_(situacao.mes) + ', e os indicadores que dependem dele ' +
+    '(km/L e R$/km) — nos dois meses, porque uma leitura errada erra os dois.\n\n' +
+    'O lacre de ' + situacao.mes + ' será recalculado e a correção fica registrada no ' +
+    'Histórico e no Log, com o de-para e o seu nome. Não é preciso reabrir o mês para ' +
+    acao + '.';
+}
+
+/**
+ * Recalcula o lacre da competencia e anota por que ele mudou.
+ *
+ * O lacre existe para dizer "toda mudanca esta registrada", nao "nada nunca
+ * mudou". Mudanca feita pelo sistema, com de-para e autor, esta registrada —
+ * reselar mantem a Auditoria apontando o que importa: a edicao digitada direto
+ * na aba, que nao tem registro nenhum.
+ *
+ * Deixar o lacre velho seria pior que reselar: a Auditoria acusaria adulteracao
+ * meses depois e ninguem lembraria da correcao de KM que a causou.
+ *
+ * CUIDADO: le a base DEPOIS da escrita, e por isso depende de o cache do
+ * odometro ja estar invalidado e do flush. Reselar com o cache antigo gravaria
+ * o hash do estado ANTERIOR — o lacre passaria a divergir justamente por causa
+ * do re-selo. E o mesmo defeito que escondia o lancamento do Resumo na V4.43.
+ */
+function reselarCompetencia_(mes, motivo) {
+  SpreadsheetApp.flush();
+  const sheet = ss_().getSheetByName(ABAS.HISTORICO);
+  if (!sheet || sheet.getLastRow() < 2) return { ok: false, mensagem: 'Histórico não encontrado.' };
+  garantirColunas_(sheet, 6);
+  const linhas = sheet.getLastRow() - 1;
+  const dados = sheet.getRange(2, 1, linhas, 6).getValues();
+  let alvo = -1;
+  for (let i = 0; i < dados.length; i++) {
+    let m = '';
+    try { m = normalizarMesReferencia_(dados[i][0]); } catch (e) { continue; }
+    if (m === mes) { alvo = i + 2; break; }
+  }
+  if (alvo === -1) return { ok: false, mensagem: 'Competência ' + mes + ' não está no Histórico.' };
+  const snapshot = snapshotIntegridadeBase_();
+  const novo = (snapshot[mes] || { hash: hashIntegridade_('') }).hash;
+  sheet.getRange(alvo, 4).setValue(novo);
+  const origem = String(dados[alvo - 2][5] || '').trim();
+  sheet.getRange(alvo, 6).setValue((origem ? origem + ' | ' : '') + motivo);
+  try { PropertiesService.getScriptProperties().deleteProperty(PROP_ALERTA_INTEGRIDADE_HISTORICO_); } catch (e) {}
+  invalidarCacheSaude_();
+  registrarLog_('Lacre recalculado', mes + ' • ' + motivo + ' • hash ' + novo.slice(0, 12));
+  return { ok: true, hash: novo };
 }
 
 /**
@@ -13840,7 +13906,7 @@ function recusarLeituraDePeriodoFechado_(dia) {
  * clique arriscaria o limite de 6 minutos — o mesmo que travou o botao de
  * divergencias na V4.20. A mensagem avisa o que falta.
  */
-function ajustarLeituraOdometro_(ref, novoKm, confirmarAlto) {
+function ajustarLeituraOdometro_(ref, novoKm, confirmarAlto, confirmarFechado) {
   exigirExecucaoMutacao_();
   const km = Number(novoKm);
   if (!isFinite(km) || km <= 0) {
@@ -13857,8 +13923,11 @@ function ajustarLeituraOdometro_(ref, novoKm, confirmarAlto) {
   if (km === Number(ref && ref.km)) {
     return { ok: false, mensagem: 'O KM informado é igual ao que já está gravado.' };
   }
-  const travado = recusarLeituraDePeriodoFechado_(ref && ref.data);
-  if (travado) return { ok: false, mensagem: travado };
+  const situacao = situacaoLeituraPeriodoAnterior_(ref && ref.data);
+  if (situacao.fechado && confirmarFechado !== true) {
+    return { ok: false, mesFechado: true, mes: situacao.mes,
+      mensagem: textoLeituraMesFechado_(situacao, 'alterar o KM') };
+  }
 
   const lock = LockService.getScriptLock();
   if (!lock.tryLock(15000)) {
@@ -13869,15 +13938,23 @@ function ajustarLeituraOdometro_(ref, novoKm, confirmarAlto) {
     if (achado.erro) return { ok: false, mensagem: achado.erro };
     aba_(ABAS.ODOMETRO).getRange(achado.linha, 3).setValue(km);
     // Sem isto, tudo que ler o odometro nesta mesma execucao — inclusive a
-    // releitura do proprio relatorio — continuaria com o valor antigo.
+    // releitura do proprio relatorio e o RE-SELO abaixo — continuaria com o
+    // valor antigo.
     invalidarCacheOdometro_();
     registrarLog_('Odômetro alterado', ref.placa + ' • ' + ref.data + ' • ' +
       numBR_(Number(ref.km), 0) + ' → ' + numBR_(km, 0) + ' KM');
+    const selo = situacao.fechado
+      ? reselarCompetencia_(situacao.mes, 'KM ajustado em ' + dataBR_(new Date()) + ' por ' +
+          (emailContextoAtual_() || 'sistema') + ': ' + normalizaPlaca_(ref.placa) + ' ' +
+          ref.data + ' ' + numBR_(Number(ref.km), 0) + '→' + numBR_(km, 0))
+      : null;
     return {
       ok: true,
+      mes: situacao.fechado ? situacao.mes : '',
       mensagem: 'Leitura de ' + formatarData_(parseDataIsoEstrita_(ref.data)) + ' alterada de ' +
         numBR_(Number(ref.km), 0) + ' para ' + numBR_(km, 0) + ' KM.' +
         (achado.iguais > 1 ? ' Havia ' + achado.iguais + ' leituras idênticas; alterei uma delas.' : '') +
+        textoSeloRecalculado_(situacao, selo) +
         ' O consumo do mês só muda depois de "Atualizar relatórios".',
     };
   } finally {
@@ -13885,12 +13962,27 @@ function ajustarLeituraOdometro_(ref, novoKm, confirmarAlto) {
   }
 }
 
+/** O que dizer sobre o lacre, nos tres desfechos possiveis. */
+function textoSeloRecalculado_(situacao, selo) {
+  if (!situacao.fechado) return '';
+  if (selo && selo.ok) {
+    return ' Lacre de ' + situacao.mes + ' recalculado (' + selo.hash.slice(0, 12) +
+      '…) e a correção anotada no Histórico.';
+  }
+  // Nao da para deixar isto em silencio: o KM mudou e o lacre nao. A Auditoria
+  // vai apontar divergencia, e quem ler o aviso agora sabe por que.
+  return ' ATENÇÃO: o KM mudou, mas o lacre de ' + situacao.mes + ' NÃO foi recalculado (' +
+    ((selo && selo.mensagem) || 'motivo desconhecido') + '). A Auditoria vai apontar ' +
+    'divergência nesse mês até o lacre ser refeito.';
+}
+
 /** Exclui uma leitura de odometro. O de-para fica no Log. */
-function excluirLeituraOdometro_(ref) {
+function excluirLeituraOdometro_(ref, confirmarFechado) {
   exigirExecucaoMutacao_();
-  const travado = recusarLeituraDePeriodoFechado_(ref && ref.data);
-  if (travado) {
-    return { ok: false, mensagem: travado.replace('alterar o KM', 'excluir a leitura') };
+  const situacao = situacaoLeituraPeriodoAnterior_(ref && ref.data);
+  if (situacao.fechado && confirmarFechado !== true) {
+    return { ok: false, mesFechado: true, mes: situacao.mes,
+      mensagem: textoLeituraMesFechado_(situacao, 'excluir a leitura') };
   }
   const lock = LockService.getScriptLock();
   if (!lock.tryLock(15000)) {
@@ -13903,11 +13995,18 @@ function excluirLeituraOdometro_(ref) {
     invalidarCacheOdometro_();
     registrarLog_('Odômetro excluído', ref.placa + ' • ' + ref.data + ' • ' +
       numBR_(Number(ref.km), 0) + ' KM');
+    const selo = situacao.fechado
+      ? reselarCompetencia_(situacao.mes, 'Leitura excluída em ' + dataBR_(new Date()) + ' por ' +
+          (emailContextoAtual_() || 'sistema') + ': ' + normalizaPlaca_(ref.placa) + ' ' +
+          ref.data + ' ' + numBR_(Number(ref.km), 0) + ' KM')
+      : null;
     return {
       ok: true,
+      mes: situacao.fechado ? situacao.mes : '',
       mensagem: 'Leitura de ' + formatarData_(parseDataIsoEstrita_(ref.data)) + ' (' +
         numBR_(Number(ref.km), 0) + ' KM) excluída.' +
         (achado.iguais > 1 ? ' Havia ' + achado.iguais + ' leituras idênticas; excluí uma delas.' : '') +
+        textoSeloRecalculado_(situacao, selo) +
         ' O consumo do mês só muda depois de "Atualizar relatórios".',
     };
   } finally {
@@ -13915,14 +14014,14 @@ function excluirLeituraOdometro_(ref) {
   }
 }
 
-function webAjustarOdometro(token, ref, novoKm, confirmarAlto) {
+function webAjustarOdometro(token, ref, novoKm, confirmarAlto, confirmarFechado) {
   autorizarContextoWeb_(token, ['OPERADOR', 'ADMIN']);
-  return ajustarLeituraOdometro_(ref, novoKm, confirmarAlto === true);
+  return ajustarLeituraOdometro_(ref, novoKm, confirmarAlto === true, confirmarFechado === true);
 }
 
-function webExcluirOdometro(token, ref) {
+function webExcluirOdometro(token, ref, confirmarFechado) {
   autorizarContextoWeb_(token, ['OPERADOR', 'ADMIN']);
-  return excluirLeituraOdometro_(ref);
+  return excluirLeituraOdometro_(ref, confirmarFechado === true);
 }
 
 function relatorioRanking_(centro, categoria, placa) {

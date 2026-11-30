@@ -359,8 +359,16 @@ ok('a confirmação vai junto no callback',
   'caixa na tela que o callback não envia é promessa falsa');
 ok('mudar a DATA reavalia (ela entra na conta de km/dia)',
   /avaliarKmAlto\(\);\s*\n\s*\}\);/.test(app));
+// V4.50: são DUAS recusas levantáveis na mesma tela — KM alto e mês já
+// fechado —, e elas podem vir em sequência. A regra confere as duas: tratar só
+// a primeira deixa a segunda sem saída, que é o que acontecia antes.
 ok('e a correção de leitura pergunta em vez de só recusar',
-  /r\.kmAlto && confirm\(/.test(app));
+  /r\.kmAlto \|\| r\.mesFechado\) && confirm\(/.test(app),
+  'recusa que o servidor explica e a tela não oferece é recusa sem saída');
+ok('as duas recusas levantáveis são oferecidas nos dois lugares que editam KM',
+  (app.match(/\(r\.kmAlto \|\| r\.mesFechado\) && confirm\(/g) || []).length >= 2 &&
+  (app.match(/\(r2\.kmAlto \|\| r2\.mesFechado\) && confirm\(/g) || []).length >= 1,
+  'a segunda recusa chega DEPOIS de a primeira ser levantada');
 // A caixa de confirmacao vive dentro de `avisoKmAlto`. Ela sobrevivia ao
 // salvamento — `consultarOdometro` sai cedo com a placa vazia, e a placa
 // acabou de ser limpa —, e a confirmacao marcada DESLIGAVA a guarda para o

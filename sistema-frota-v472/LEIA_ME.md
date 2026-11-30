@@ -5517,6 +5517,92 @@ O botão virou "Gravar **e lançar**", porque é o que ele faz.
 **Não precisa** rodar "Instalar / atualizar sistema": nenhuma aba, coluna ou
 parâmetro novo.
 
+## V4.50.0 — corrigir KM de mês anterior sem reabrir o mês
+
+Pedido do usuário: quando ele identifica um KM errado do mês anterior, o sistema
+não deve exigir reabrir o mês — é só ajuste para o mês seguinte ficar certo.
+
+### Duas coisas estavam colapsadas numa
+
+`recusarLeituraDePeriodoFechado_` recusava **qualquer** data anterior ao período
+aberto e mandava reabrir o mês. Mas "mês anterior" e "mês fechado" não são a
+mesma coisa, e o sistema já sabia a diferença — `competenciasFechadas_()` existe
+desde o fechamento.
+
+- **Mês anterior que não foi fechado** não tem lacre nenhum. Recusar era atrito
+  puro: não havia o que proteger. É provavelmente o caso mais comum dele.
+- **Mês fechado** tem lacre, e o KM entra nele (`O|data|placa|km`).
+
+### E mesmo no mês fechado a trava não precisa ser a dos lançamentos
+
+É o ponto que torna o pedido legítimo: **corrigir um KM não mexe em dinheiro.**
+Os lançamentos ficam intactos, o Total Geral do Histórico continua o mesmo. O
+que muda é o KM rodado e os indicadores que dependem dele — km/L e R$/km.
+
+Então o mês fechado passou a pedir **uma confirmação**, não a reabertura.
+
+### Uma correção pequena no que o usuário disse
+
+Ele disse "é só ajuste para o mês seguinte ficar certo". Não é só: uma leitura
+errada no fim do mês N erra **dois** meses — infla o N e desinfla o N+1, ou o
+contrário. Corrigir acerta os dois. Não dá para acertar só o seguinte, e a tela
+agora diz isso antes de ele confirmar, citando os dois meses pelo nome.
+
+### Reselar, e por que isso não enfraquece o lacre
+
+Depois da correção, `reselarCompetencia_` recalcula o hash daquela competência e
+**anota no Histórico** por quê: quem fez, quando, e o de-para do KM. Mais o Log.
+
+O lacre existe para dizer *"toda mudança está registrada"*, não *"nada nunca
+mudou"*. Mudança feita pelo sistema, com de-para e autor, está registrada.
+Mudança digitada direto na aba não está — e é essa que a Auditoria tem de pegar.
+Deixar o lacre velho seria pior: a Auditoria acusaria adulteração meses depois e
+ninguém lembraria da correção de KM que a causou. Foi o que a V4.48.0 me ensinou
+com o dia de corte.
+
+Há prova dos dois lados: depois do ajuste a Auditoria fica limpa, **e** uma
+edição digitada direto na aba continua sendo acusada. Sem a segunda metade,
+reselar com qualquer lixo passaria.
+
+### O defeito que esta versão quase teve
+
+`reselarCompetencia_` lê a base para recalcular o hash. Se lesse **antes** da
+escrita — ou com o cache de execução do odômetro ainda cheio — gravaria o hash
+do estado **anterior**, e o lacre passaria a divergir justamente por causa do
+re-selo. Silencioso, e descoberto meses depois como adulteração. É a mesma
+família do cache que escondia o lançamento do Resumo na V4.43.
+
+A ordem é escrita → `invalidarCacheOdometro_()` → `flush()` → re-selo, e há duas
+regras estáticas e um mutante dedicado a isso. O mutante que tira o
+`invalidarCacheOdometro_` morre.
+
+### O que as suítes antigas pegaram
+
+Duas reprovaram, as duas com razão:
+
+- `conferir_km_alto.js` exigia o literal `r.kmAlto && confirm(` na tela. Agora
+  são **duas** recusas levantáveis que podem vir em sequência (KM alto e mês
+  fechado), e a regra confere as duas. Tratar só a primeira deixava a segunda
+  sem saída.
+- `conferir_odometro_edicao.js` quebrou porque o duplê dela devolvia a aba de
+  **odômetro para qualquer nome de aba** — `competenciasFechadas_` passou a ler
+  leituras de KM como se fossem competências fechadas. Duplê que responde tudo
+  com a mesma aba é como uma prova passa pelo motivo errado. Agora é por nome, e
+  o bloco 7 dela prova o contrato novo: sem lacre altera direto, com lacre
+  pergunta.
+
+### Equivalente, registrado em vez de escondido
+
+Um dos dez mutantes sobreviveu: mudar o rótulo do motivo (`'KM ajustado'` →
+`'KM ajustado ZZZ'`). Nenhuma prova prende o rótulo por string exata — o que
+está preso é o de-para, o autor e a origem do fechamento preservada. Mudar um
+rótulo não é defeito, então é mutante equivalente, não cobertura faltando.
+
+52 suítes, 2.073 provas. 46 provas novas em `conferir_km_mes_fechado.js`.
+9 mutantes mortos, 1 equivalente.
+
+**Não precisa** rodar "Instalar / atualizar sistema".
+
 # Pendente
 
 - **IPVA contado duas vezes no Resumo.** O usuário confirmou em 30/10/2026
