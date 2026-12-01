@@ -5603,6 +5603,123 @@ rótulo não é defeito, então é mutante equivalente, não cobertura faltando.
 
 **Não precisa** rodar "Instalar / atualizar sistema".
 
+## V4.51.0 — paletes por loja: o rateio deixa de ser chute
+
+Fase 1 do pedido do usuário (paletes por loja; o importador de CTe de terceiros
+vem depois, e de propósito).
+
+### O que estava errado e ninguém via
+
+O custo do DEPÓSITO e das EMPILHADEIRAS é rateado para as filiais por um
+percentual **digitado à mão** em `Centros!B`, espelhado em Rateio Mensal e —
+quando ninguém mexe — **herdado do mês anterior, indefinidamente**.
+
+Era o único número importante do sistema que ninguém re-derivava. Palete enviado
+por loja é um driver **medido**. Trocar um percentual arbitrado por uma
+quantidade contada é a maior melhoria de exatidão disponível aqui, e o usuário
+chegou nela sozinho.
+
+Não há motor novo: a aba Paletes Mensal **alimenta** o motor de rateio que já
+existia. `percentuaisDePaletes_` calcula e entrega no mesmo caminho de gravação
+do ajuste manual.
+
+### Onde o defeito moraria, e o que cada prova guarda
+
+Não é a divisão. É:
+
+- **o denominador.** Loja marcada "Recebe Rateio = NAO" tem de sair dos **dois**
+  lados da fração. Só do numerador, os paletes dela comeriam uma fatia que
+  ninguém recebe e o rateio distribuiria menos que o custo inteiro. O mutante
+  que tira essa exclusão mata quatro provas.
+- **o centro-base receber a própria fatia.** DEPÓSITO fica fora mesmo se o
+  cadastro disser "Recebe = SIM" — ele é a origem do custo, e confiar só no
+  campo faria o rateio depender de um cadastro que é editado à mão.
+- **a loja que não enviou nada.** Ela entra no resultado com 0%. Se ficasse de
+  fora da lista, guardaria o percentual **antigo** e continuaria pagando
+  depósito sem receber carga.
+- **herança.** `paletesDaCompetencia_` **não** herda do mês anterior, e isso é
+  o oposto do percentual, que herda. O percentual é política: na falta de
+  decisão nova, a anterior vale. Palete é medição: herdar a contagem de outubro
+  como se fosse a de novembro inventaria um dado que ninguém contou — e daria um
+  rateio de aparência perfeita.
+- **duas rotas gravando a mesma coisa.** Agora há o ajuste manual e os paletes.
+  `salvarRateioLote_` foi extraído como dono único, de modo que a trava do mês
+  encerrado, o espelho em Centros e o Log não possam divergir entre as duas.
+  Regra estática: `gravarPercentuaisCompetencia_` tem exatamente dois
+  chamadores, o dono e a semeadura da instalação.
+
+Importar grava **e** aplica, como na depreciação — mas aqui o efeito é maior
+(redistribui custo entre todas as lojas), então a resposta traz o de-para das
+cinco maiores mudanças. Competência encerrada: a contagem é gravada, porque é
+histórico, e o rateio dela não muda; a mensagem diz isso.
+
+### Três suítes antigas acharam o que eu errei
+
+**A regra da aba nova prendia a posição, não a pertinência.** Ela casava
+`ABAS.DEPRECIACAO_MENSAL]` — a aba como **último** item de cada lista. Acrescentar
+uma aba corretamente a fazia reprovar, e a saída fácil era afrouxá-la. Agora
+cada lista é localizada pelo seu próprio trecho e a aba é procurada **dentro**
+dele, para **todas** as abas mensais.
+
+Ao generalizar, ela achou algo que eu não sabia: o zeramento tem **dois**
+escopos. Medição da competência (depreciação, paletes) sai com o movimento;
+política (rateio, orçamento) só no apagamento completo. A regra agora exige que
+toda aba mensal esteja em **exatamente um** dos dois — a que ficar fora dos dois
+sobrevive ao zeramento calada e envenena a base nova.
+
+**`conferir_funcoes_html.js` não pegou dois `ReferenceError` meus.** Eu escrevi
+`render(...)` e `avisar(...)` na tela nova; nenhum dos dois existe, e a tela
+morreria no primeiro clique. A regra cobria só nomes `camelCase` com 6+ letras —
+ponto cego **assumido e documentado** nela. Cobri o nome todo minúsculo com dois
+crivos que evitam o ruído que afundou a primeira tentativa dela: sem espaço
+antes do parêntese (código escreve `render(`, frase escreve "pendência ("), e
+fora de string na mesma linha. E só dentro do `<script>`: `rgba(`, `calc(`,
+`repeat(` e `nth-child(` são CSS, e o `<style>` mora no mesmo arquivo — engordar
+a lista de exceções com nome de CSS esconderia um `calc` de verdade.
+
+Parâmetro passou a contar como definição, senão a regra acusava `pronto`, `erro`
+e `trabalho`, que são os callbacks de `comVigia`. A regra tem prova de si mesma
+agora: um HTML sintético com os três casos.
+
+**`conferir_telas.js`** pegou que a tela nova estava no menu e fora de
+`TELAS_WEB` e da lista de telas do ADMIN.
+
+### Uma correção no meu próprio laço de mutação
+
+Dois mutantes apareceram como SOBREVIVEU e não eram: a âncora casava em dois
+lugares, o `assert` do script falhava e a suíte rodava sobre o arquivo
+**intacto**, saindo com código 0. Falso sobrevivente é pior que mutante vivo —
+dá confiança sem cobertura. O laço agora confirma que a mutação foi aplicada
+antes de ler o resultado, e um mutante inaplicável aparece como MUTAÇÃO
+INVÁLIDA.
+
+Foi assim que descobri um mutante que sobreviveu **de verdade**: a regra da aba
+nova casava a **leitura** `LINHAS_MINIMAS[ABAS.PALETES_MENSAL]` dentro de
+`gravarPaletesCompetencia_` e aprovava a aba com o registro apagado. Faltava
+exigir o ` =`: é o que separa registro de uso.
+
+### Relatório
+
+**Custo por palete**, por loja: paletes, custo da frota própria, R$/palete e %
+dos paletes. Ele **não** refaz o rateio do depósito — isso vive em fórmula na
+aba Rateio, e reproduzir aqui criaria uma segunda verdade. O que ele soma é o
+custo da frota da própria loja, que é exatamente a base de comparação com o
+frete de terceiro da mesma loja. Loja sem palete informado fica com R$/palete
+**vazio**, não zero: zero diria "custa nada por palete".
+
+53 suítes, 2.184 provas. 67 novas em `conferir_paletes_rateio.js`. 12 mutantes
+da lógica mortos, 10 da regra de registro, 3 da regra do HTML.
+
+**Precisa rodar "Instalar / atualizar sistema"**: aba nova.
+
+### O que ficou para a fase 2
+
+O importador de CTe. O usuário disse que são **mais de 50 por mês**, o que
+descarta colagem e pede leitura de pasta no Drive — com arquivo repetido,
+arquivo inválido e o limite de 6 minutos para tratar. Decisão dele já tomada:
+terceiros fica **separado**, para comparar R$/palete próprio x terceiro, sem
+entrar no Resumo nem no lacre.
+
 # Pendente
 
 - **IPVA contado duas vezes no Resumo.** O usuário confirmou em 30/10/2026

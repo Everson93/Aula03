@@ -828,6 +828,7 @@
     { grupo: 'Administração', itens: [
       { id: 'pendencias', icone: '⚠️', rotulo: 'Pendências', busca: 'conferência revisar inconsistência problema', fn: telaPendencias },
       { id: 'depreciacao', icone: '📉', rotulo: 'Depreciação mensal', busca: 'depreciação competência veículos patrimônio', fn: telaDepreciacao },
+      { id: 'paletes', icone: '📦', rotulo: 'Paletes por loja', busca: 'palete rateio depósito volume loja romaneio carga', fn: telaPaletes },
       { id: 'ipva', icone: '🧾', rotulo: 'Lançar IPVA anual', busca: 'ipva imposto licenciamento parcelas doze anual', fn: telaIpva },
       { id: 'fechamento', icone: '🔒', rotulo: 'Fechamento', busca: 'validar fechar mês período', fn: telaFechamento },
       { id: 'saude', icone: '🛡️', rotulo: 'Saúde do sistema', busca: 'diagnóstico reparo backup segurança manutenção', fn: telaSaude },
@@ -3710,6 +3711,133 @@
   var DEP_ANALISE = null;
   var DEP_DIVERG = null;
   var DEP_FORA = [];   // veículos com depreciação fora do último dia, aguardando confirmação de data
+
+  // ------------------------------------------------ paletes por loja (V4.51)
+  var PAL_COMPETENCIA = '';
+  var PAL_PREVISAO = null;
+
+  function telaPaletes(mes) {
+    carregando('lendo os paletes da competência…');
+    google.script.run.withSuccessHandler(renderPaletes).withFailureHandler(falha)
+      .webPaletes(TOKEN, mes || '');
+  }
+
+  function renderPaletes(d) {
+    PAL_COMPETENCIA = d.competencia || '';
+    PAL_PREVISAO = d.previsao || null;
+    var itens = d.itens || [];
+    var opcoes = (d.competencias || []).map(function (m) {
+      return '<option value="' + esc(m) + '"' + (m === PAL_COMPETENCIA ? ' selected' : '') + '>' +
+        esc(m) + (m === d.corrente ? ' (aberta)' : '') + '</option>';
+    }).join('');
+
+    function previstoDe(centro) {
+      if (!PAL_PREVISAO) return null;
+      var achado = PAL_PREVISAO.filter(function (p) { return p.centro === centro; })[0];
+      return achado ? achado.percentual : null;
+    }
+
+    var linhas = itens.map(function (i) {
+      var prev = previstoDe(i.centro);
+      var fora = i.base || !i.recebe;
+      // A loja que não recebe rateio continua na lista, marcada: ela pode
+      // receber palete e o operador precisa ver que isso não entra na conta.
+      return '<tr' + (fora ? ' style="opacity:.6"' : '') + '><td><b>' + esc(i.centro) + '</b>' +
+        (i.base ? '<div class="sub2">base do rateio — não recebe</div>'
+          : (!i.recebe ? '<div class="sub2">não recebe rateio</div>' : '')) + '</td>' +
+        '<td><input id="pal_' + esc(i.centro).replace(/[^A-Za-z0-9]/g, '_') + '" ' +
+        'type="text" inputmode="numeric" value="' + esc(String(i.paletes)) + '" ' +
+        'style="width:90px;text-align:right"' + (d.editavel ? '' : ' disabled') + '></td>' +
+        '<td class="num">' + (i.percentualVigente ? num(i.percentualVigente, 2) + '%' : '—') + '</td>' +
+        '<td class="num">' + (prev === null ? '—' : num(prev, 2) + '%') + '</td></tr>';
+    }).join('');
+
+    var corpo =
+      '<div class="cartao"><b>Paletes enviados por loja</b>' +
+        '<p class="sub" style="margin:6px 0 10px">Esta quantidade é o que divide o custo do ' +
+        'depósito entre as lojas. Antes o percentual era digitado à mão e herdado do mês ' +
+        'anterior; agora ele sai do que cada loja recebeu.</p>' +
+        '<div class="linha-campos"><label>Competência ' +
+        '<select id="palMes" onchange="telaPaletes(this.value)" style="max-width:200px">' +
+        opcoes + '</select></label>' +
+        '<div class="kpi"><div class="rotulo">Paletes na competência</div>' +
+        '<div class="valor">' + num(d.total || 0, 0) + '</div></div></div>' +
+        (d.editavel ? '' : '<div class="ok-caixa">A competência ' + esc(PAL_COMPETENCIA) +
+          ' já foi encerrada. A contagem pode ser consultada, mas o rateio dela não muda mais.</div>') +
+        (d.previsaoMensagem ? '<div class="ok-caixa">' + esc(d.previsaoMensagem) + '</div>' : '') +
+        ((d.fora || []).length ? '<div class="ok-caixa"><b>Fora da conta do rateio:</b> ' +
+          esc((d.fora || []).join(' • ')) + '</div>' : '') +
+        '<table class="tabela"><thead><tr><th>Centro de Custo</th><th>Paletes</th>' +
+        '<th class="num">% vigente</th><th class="num">% pelos paletes</th></tr></thead>' +
+        '<tbody>' + linhas + '</tbody></table>' +
+        (d.editavel
+          ? '<div style="margin-top:10px"><button class="acao" onclick="palSalvar(this)">' +
+            '💾 Gravar e aplicar no rateio</button> ' +
+            '<button class="acao secundaria" onclick="palAplicar(this)">♻️ Só recalcular o rateio</button></div>' +
+            '<div class="sub2" style="margin-top:6px">Gravar já recalcula o rateio da ' +
+            'competência e a resposta diz o que mudou, loja por loja.</div>'
+          : '') +
+      '</div>' +
+      (d.editavel
+        ? '<div class="cartao"><b>Colar do romaneio</b>' +
+          '<p class="sub" style="margin:6px 0 10px">Uma loja e uma quantidade por linha, ' +
+          'separadas por TAB (colagem de planilha) ou ponto e vírgula. Vírgula não serve de ' +
+          'separador: em português ela é a vírgula decimal.</p>' +
+          '<textarea id="palColagem" rows="6" style="width:100%" ' +
+          'placeholder="LOJA 01&#9;120&#10;LOJA 02&#9;85"></textarea>' +
+          '<div style="margin-top:8px"><button class="acao" onclick="palImportar(this)">' +
+          '📥 Importar e aplicar</button></div></div>'
+        : '');
+
+    el('tela').innerHTML =
+      '<h2 class="titulo">Paletes por loja</h2>' +
+      '<p class="sub">Competência ' + esc(PAL_COMPETENCIA) + '.</p>' + corpo;
+  }
+
+  function palColetar() {
+    var itens = [];
+    var tabela = document.querySelectorAll('[id^="pal_"]');
+    for (var i = 0; i < tabela.length; i++) {
+      var campo = tabela[i];
+      var centro = campo.parentNode.parentNode.querySelector('b').textContent;
+      itens.push({ centro: centro, paletes: campo.value });
+    }
+    return itens;
+  }
+
+  // Aplicar paletes redistribui o custo do depósito entre TODAS as lojas, e a
+  // resposta traz o de-para. Por isso vai com `comVigia`, como as outras
+  // operações longas: botão preso sem aviso é como o operador manda duas vezes.
+  function palResposta(r) {
+    status(r.mensagem, !r.ok);
+    if (r.ok && r.dados) renderPaletes(r.dados);
+  }
+
+  function palSalvar(botao) {
+    var itens = palColetar();
+    if (!itens.length) { status('Nenhuma loja na tela.', true); return; }
+    comVigia(botao, 'Gravando…', function (pronto, erro) {
+      google.script.run.withSuccessHandler(function (r) { pronto(); palResposta(r); })
+        .withFailureHandler(erro)
+        .webPaletesSalvarLote(TOKEN, { competencia: PAL_COMPETENCIA, itens: itens });
+    });
+  }
+
+  function palAplicar(botao) {
+    comVigia(botao, 'Recalculando…', function (pronto, erro) {
+      google.script.run.withSuccessHandler(function (r) { pronto(); palResposta(r); })
+        .withFailureHandler(erro).webPaletesAplicarNoRateio(TOKEN, PAL_COMPETENCIA);
+    });
+  }
+
+  function palImportar(botao) {
+    var texto = (el('palColagem') || {}).value || '';
+    if (!texto.trim()) { status('Cole a lista de lojas e quantidades.', true); return; }
+    comVigia(botao, 'Importando…', function (pronto, erro) {
+      google.script.run.withSuccessHandler(function (r) { pronto(); palResposta(r); })
+        .withFailureHandler(erro).webPaletesImportar(TOKEN, texto, PAL_COMPETENCIA);
+    });
+  }
 
   function telaDepreciacao(mes) {
     carregando('conferindo depreciação…');

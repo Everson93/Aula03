@@ -48,6 +48,10 @@ const ABAS = {
   // do arquivo mensal do contabil, por competencia, e nao mais so do campo
   // fixo do cadastro. Ver COL_DM e analisarImportacaoDepreciacao_.
   DEPRECIACAO_MENSAL: 'Depreciação Mensal',
+  // V4.51: paletes enviados a cada loja na competencia. E o DRIVER do rateio
+  // do deposito: antes o percentual era digitado a mao e herdado do mes
+  // anterior para sempre. Ver percentuaisDePaletes_.
+  PALETES_MENSAL: 'Paletes Mensal',
 };
 
 /** Tipos de despesa aceitos no lancamento (ordem = ordem do dropdown). */
@@ -463,7 +467,7 @@ const TELAS_POR_PERFIL = {
     'veiculos', 'centros', 'fornecedores', 'pendencias'],
   ADMIN: ['inicio', 'lancar', 'lancamentos', 'bomba', 'consulta',
     'relatorios', 'resumo', 'rateio', 'orcamento',
-    'veiculos', 'fornecedores', 'centros', 'pendencias', 'depreciacao', 'ipva', 'fechamento',
+    'veiculos', 'fornecedores', 'centros', 'pendencias', 'depreciacao', 'paletes', 'ipva', 'fechamento',
     'saude', 'config', 'usuarios', 'log'],
 };
 
@@ -682,7 +686,7 @@ const BLOQUEIO_LOGIN_SEGUNDOS_ = 600;
 const PREFIXO_FALHA_LOGIN_ = 'LOGIN_FAIL_V46_';
 
 /** Blindagem operacional V4: saúde, autorreparo e backups sem abrir o editor. */
-const VERSAO_SISTEMA = '4.50.0';
+const VERSAO_SISTEMA = '4.51.0';
 const PASTA_BACKUPS_SISTEMA_ = 'Backups Sistema Frota';
 const PREFIXO_BACKUP_SISTEMA_ = 'Sistema_Frota_BACKUP_';
 const MAX_BACKUPS_SISTEMA_ = 30;
@@ -2223,6 +2227,10 @@ LINHAS_MINIMAS[ABAS.RATEIO_MENSAL] = 12000;
 LINHAS_MINIMAS[ABAS.ORCAMENTO] = 12000;
 // 200 bens x 60 competencias: cinco anos sem precisar ampliar.
 LINHAS_MINIMAS[ABAS.DEPRECIACAO_MENSAL] = 12000;
+CABECALHOS[ABAS.PALETES_MENSAL] = ['Competência', 'Centro de Custo', 'Paletes',
+  'Atualizado em', 'Responsável'];
+LARGURAS[ABAS.PALETES_MENSAL] = [110, 200, 100, 150, 220];
+LINHAS_MINIMAS[ABAS.PALETES_MENSAL] = 12000;
 
 /** Cria as abas de dados que ainda nao existem e padroniza o visual. */
 function montarAbasDeDados_() {
@@ -2232,7 +2240,7 @@ function montarAbasDeDados_() {
 
   [ABAS.CENTROS, ABAS.VEICULOS, ABAS.LANCAMENTOS, ABAS.ODOMETRO, ABAS.HISTORICO,
    ABAS.FORNECEDORES, ABAS.CARGA_BOMBA, ABAS.RATEIO_MENSAL, ABAS.ORCAMENTO,
-   ABAS.DEPRECIACAO_MENSAL]
+   ABAS.DEPRECIACAO_MENSAL, ABAS.PALETES_MENSAL]
     .forEach(function (nome) {
       const sheet = aba_(nome, true);
       const minimoLinhas = (nome === ABAS.LANCAMENTOS || nome === ABAS.ODOMETRO)
@@ -6286,7 +6294,7 @@ function auditarProtecoesPerfil_() {
   [ABAS.DASHBOARD,ABAS.RATEIO,ABAS.LOG,ABAS.PARAMETROS,ABAS.USUARIOS,
    ABAS.VEICULOS,ABAS.CENTROS,ABAS.HISTORICO,
    ABAS.RATEIO_MENSAL,ABAS.ORCAMENTO,
-   ABAS.DEPRECIACAO_MENSAL].forEach(function(n){ exigirFolha(n,admins,[]); });
+   ABAS.DEPRECIACAO_MENSAL,ABAS.PALETES_MENSAL].forEach(function(n){ exigirFolha(n,admins,[]); });
   exigirFolha(ABAS.RESUMO,operacionais,[]);
   exigirFolha(ABAS.CONSULTA,admins,['B3']);
   exigirFaixa(ABAS.CONSULTA,'B3',todos);
@@ -6567,7 +6575,7 @@ function organizarAbas_() {
   const planilha = ss_();
   const ordem = [ABAS.CENTRAL_OPERACIONAL, ABAS.DASHBOARD, ABAS.RESUMO, ABAS.RELATORIOS, ABAS.RATEIO, ABAS.CONSULTA,
     ABAS.LANCAMENTOS, ABAS.ODOMETRO, ABAS.CARGA_BOMBA, ABAS.VEICULOS, ABAS.CENTROS,
-    ABAS.RATEIO_MENSAL, ABAS.ORCAMENTO, ABAS.DEPRECIACAO_MENSAL,
+    ABAS.RATEIO_MENSAL, ABAS.ORCAMENTO, ABAS.DEPRECIACAO_MENSAL, ABAS.PALETES_MENSAL,
     ABAS.FORNECEDORES,
     ABAS.HISTORICO, ABAS.PARAMETROS, ABAS.CONFERENCIA, ABAS.USUARIOS, ABAS.LOG];
   ordem.forEach(function (nome, i) {
@@ -6591,6 +6599,7 @@ function organizarAbas_() {
   cores[ABAS.RATEIO_MENSAL] = CORES.GRAFITE;
   cores[ABAS.ORCAMENTO] = CORES.GRAFITE;
   cores[ABAS.DEPRECIACAO_MENSAL] = CORES.GRAFITE;
+  cores[ABAS.PALETES_MENSAL] = CORES.GRAFITE;
   cores[ABAS.FORNECEDORES] = CORES.GRAFITE;
   cores[ABAS.CARGA_BOMBA] = CORES.LARANJA;
   cores[ABAS.HISTORICO] = CORES.PRETO;
@@ -7552,7 +7561,7 @@ function webExcluirUsuario(token, email, confirmacao) {
 
 /** Telas que o app aceita como ponto de entrada (?p=...). */
 const TELAS_WEB = ['inicio', 'lancar', 'lancamentos', 'bomba', 'consulta', 'relatorios', 'resumo', 'rateio',
-  'orcamento', 'veiculos', 'fornecedores', 'centros', 'pendencias', 'depreciacao', 'ipva', 'fechamento',
+  'orcamento', 'veiculos', 'fornecedores', 'centros', 'pendencias', 'depreciacao', 'paletes', 'ipva', 'fechamento',
   'saude', 'config', 'usuarios', 'log'];
 
 function doGet(e) {
@@ -8255,6 +8264,22 @@ const CATALOGO_RELATORIOS = {
       ['Veículos', '#,##0', 90],
       ['Depreciação', 'R$ #,##0.00', 130],
       ['% do total', '0.00"%"', 100],
+    ],
+  },
+
+  'Custo por palete': {
+    descricao: 'Quantos paletes cada loja recebeu na competência e quanto custou a frota ' +
+      'própria dela, para chegar ao R$ por palete. É o número que se compara com o frete ' +
+      'de terceiro da mesma loja.',
+    somenteApp: true,
+    fonte: 'resumo',
+    filtros: ['centro', 'categoria', 'veiculoResumo'],
+    colunas: [
+      ['Centro de Custo', '@', 180],
+      ['Paletes', '#,##0', 95],
+      ['Custo da frota própria', 'R$ #,##0.00', 160],
+      ['R$ / palete', 'R$ #,##0.000', 115],
+      ['% dos paletes', '0.00"%"', 110],
     ],
   },
 
@@ -9298,7 +9323,7 @@ function onEdit(e) {
     const nomeAba = sheet.getName();
     if ([ABAS.PARAMETROS, ABAS.VEICULOS, ABAS.CENTROS, ABAS.LANCAMENTOS, ABAS.ODOMETRO, ABAS.USUARIOS,
          ABAS.RATEIO_MENSAL, ABAS.ORCAMENTO,
-         ABAS.DEPRECIACAO_MENSAL].indexOf(nomeAba) !== -1) {
+         ABAS.DEPRECIACAO_MENSAL, ABAS.PALETES_MENSAL].indexOf(nomeAba) !== -1) {
       invalidarCacheInicio_();
       invalidarCacheSaude_();
     }
@@ -11837,6 +11862,7 @@ function relatorioPorTipo_(tipo, centro, categoria, placa, termo, periodo) {
     case 'Despesas por veículo (exceto depreciação)': return relatorioDespesasPorVeiculo_(centro, categoria, placa);
     case 'Manutenção por veículo': return relatorioManutencaoPorVeiculo_(centro, categoria, placa);
     case 'Depreciação por loja': return relatorioDepreciacaoPorLoja_(centro, categoria, placa);
+    case 'Custo por palete': return relatorioCustoPorPalete_(centro, categoria, placa);
     case 'Manutenção por loja': return relatorioManutencaoPorLoja_(centro, categoria, placa);
     case 'Manutenção — oficina e pneus': return relatorioManutencao_(centro, categoria, placa);
     case 'Detalhamento de oficina por veículo': return relatorioDetalhamentoOficina_(centro, categoria, placa, periodo);
@@ -12193,6 +12219,64 @@ function relatorioDespesasPorVeiculo_(centro, categoria, placa) {
  * Ordem NUMERICA de loja, nao por valor: e assim que se procura uma loja
  * numa lista. Ver compararCentroNatural_.
  */
+/**
+ * Paletes e custo da frota propria por loja, com o R$/palete.
+ *
+ * NAO recalcula o rateio do deposito. O rateio vive em formula na aba Rateio, e
+ * reproduzi-lo aqui criaria uma segunda verdade que divergiria na primeira vez
+ * que uma das duas mudasse. O que este relatorio soma e o custo da frota da
+ * PROPRIA loja — o que o Resumo ja apura —, que e exatamente a base de
+ * comparacao com o frete de terceiro da mesma loja.
+ *
+ * Loja sem palete informado aparece com R$/palete vazio, nao zero: zero diria
+ * "custa nada por palete", e o que se sabe e que ninguem contou os paletes.
+ */
+function relatorioCustoPorPalete_(centro, categoria, placa) {
+  const mes = normalizarMesReferencia_(param_('MES_REFERENCIA'));
+  const paletes = paletesDaCompetencia_(mes);
+  const porCentroPaletes = {};
+  paletes.itens.forEach(function (i) { porCentroPaletes[i.centro] = i.paletes; });
+
+  const porCentro = {};
+  filtrarResumo_(centro, categoria, placa).forEach(function (l) {
+    const nome = String(l[R_.CENTRO] || '').trim() || '(sem centro)';
+    const g = porCentro['#' + nome] || (porCentro['#' + nome] = { centro: nome, custo: 0 });
+    g.custo += Number(l[R_.TOTAL]) || 0;
+  });
+  // Loja que recebeu palete e nao tem veiculo proprio TAMBEM aparece: ela existe
+  // na operacao, e a linha com custo vazio e a informacao de que o atendimento
+  // dela e todo de terceiro ou do deposito.
+  Object.keys(porCentroPaletes).forEach(function (nome) {
+    if (!porCentro['#' + nome]) porCentro['#' + nome] = { centro: nome, custo: 0 };
+  });
+
+  const grupos = Object.keys(porCentro).map(function (k) { return porCentro[k]; })
+    .sort(function (a, b) { return compararCentroNatural_(a.centro, b.centro); });
+  const totalPaletes = grupos.reduce(function (t, g) {
+    return t + (Number(porCentroPaletes[g.centro]) || 0);
+  }, 0);
+  const totalCusto = grupos.reduce(function (t, g) { return t + g.custo; }, 0);
+
+  return {
+    titulo: 'Custo por palete — ' + mes,
+    subtitulo: paletes.total
+      ? numBR_(paletes.total, 0) + ' palete(s) informados na competência. O custo é o da frota ' +
+        'própria da loja; o rateio do depósito continua na aba Rateio.'
+      : 'Nenhum palete informado em ' + mes + '. Informe a quantidade por loja na tela de Paletes.',
+    colunas: [col_('Centro de Custo'), col_('Paletes', 'numero'),
+      col_('Custo da frota própria', 'moeda'), col_('R$ / palete', 'moeda3'),
+      col_('% dos paletes', 'decimal')],
+    linhas: grupos.map(function (g) {
+      const qtd = Number(porCentroPaletes[g.centro]) || 0;
+      return [g.centro, qtd || null, g.custo,
+        qtd > 0 ? g.custo / qtd : null,
+        totalPaletes > 0 && qtd > 0 ? (qtd / totalPaletes) * 100 : null];
+    }),
+    totais: [null, totalPaletes || null, totalCusto,
+      totalPaletes > 0 ? totalCusto / totalPaletes : null, null],
+  };
+}
+
 function relatorioDepreciacaoPorLoja_(centro, categoria, placa) {
   const porCentro = {};
   filtrarResumo_(centro, categoria, placa).forEach(function (l) {
@@ -14347,6 +14431,146 @@ function competenciasComRateio_() {
   return Object.keys(vistos).sort().reverse();
 }
 
+// ==========================================================================
+// Paletes por loja (V4.51) — o driver do rateio do deposito
+// ==========================================================================
+
+/**
+ * Por que paletes.
+ *
+ * O custo do DEPOSITO e das EMPILHADEIRAS e rateado para as filiais por um
+ * percentual DIGITADO A MAO (Centros!B, espelhado em Rateio Mensal) que, quando
+ * ninguem mexe, e herdado do mes anterior — indefinidamente. Era o unico numero
+ * importante do sistema que ninguem re-derivava.
+ *
+ * Palete enviado por loja e um driver MEDIDO. Trocar um percentual arbitrado por
+ * uma quantidade contada e a maior melhoria de exatidao disponivel aqui.
+ *
+ * Nao ha motor novo: isto CALCULA o percentual que o motor de rateio sempre leu.
+ * O caminho de gravacao e o mesmo do ajuste manual (salvarRateioLote_), de modo
+ * que a regra de competencia encerrada, o espelho em Centros e o Log nao podem
+ * divergir entre os dois caminhos.
+ */
+const COL_PM = { COMPETENCIA: 1, CENTRO: 2, PALETES: 3, ATUALIZADO: 4, RESPONSAVEL: 5 };
+const TOTAL_COL_PM = totalColunas_(COL_PM);
+
+let PALETES_MENSAL_EXEC_CACHE_ = null;
+
+function lerPaletesMensal_() {
+  if (PALETES_MENSAL_EXEC_CACHE_) return PALETES_MENSAL_EXEC_CACHE_;
+  const sheet = ss_().getSheetByName(ABAS.PALETES_MENSAL);
+  PALETES_MENSAL_EXEC_CACHE_ = (sheet && sheet.getLastRow() >= 2)
+    ? sheet.getRange(2, 1, sheet.getLastRow() - 1, TOTAL_COL_PM).getValues()
+      .filter(function (l) { return l[COL_PM.COMPETENCIA - 1] && l[COL_PM.CENTRO - 1]; })
+    : [];
+  return PALETES_MENSAL_EXEC_CACHE_;
+}
+
+function invalidarCachePaletesMensal_() { PALETES_MENSAL_EXEC_CACHE_ = null; }
+
+/**
+ * Paletes de uma competencia. NAO herda do mes anterior — de proposito.
+ *
+ * O percentual herda porque e POLITICA: na falta de decisao nova, a anterior
+ * continua valendo. Palete e MEDICAO: herdar a contagem de outubro como se
+ * fosse a de novembro seria inventar um dado que ninguem contou, e o pior e que
+ * daria um rateio de aparencia perfeita. Competencia sem palete devolve vazia, e
+ * quem chama decide o que fazer com isso.
+ */
+function paletesDaCompetencia_(mesRef) {
+  let alvo = '';
+  try { alvo = normalizarMesReferencia_(mesRef); } catch (e) { return { competencia: '', itens: [], total: 0 }; }
+  const porCentro = {};
+  lerPaletesMensal_().forEach(function (l) {
+    let m = '';
+    try { m = normalizarMesReferencia_(l[COL_PM.COMPETENCIA - 1]); } catch (e) { return; }
+    if (m !== alvo) return;
+    const centro = normalizarCentroCusto_(String(l[COL_PM.CENTRO - 1] || '').trim());
+    if (!centro) return;
+    // Duas linhas da mesma loja na mesma competencia SOMAM. Pegar a primeira
+    // perderia metade da contagem de quem envia em dois romaneios, e o rateio
+    // sairia errado sem erro nenhum.
+    porCentro[centro] = (porCentro[centro] || 0) + (Number(l[COL_PM.PALETES - 1]) || 0);
+  });
+  const itens = Object.keys(porCentro).sort().map(function (centro) {
+    return { centro: centro, paletes: porCentro[centro] };
+  });
+  return {
+    competencia: alvo,
+    itens: itens,
+    total: itens.reduce(function (t, i) { return t + i.paletes; }, 0),
+  };
+}
+
+/** A competencia tem contagem propria de paletes? */
+function competenciaTemPaletes_(mesRef) {
+  return paletesDaCompetencia_(mesRef).total > 0;
+}
+
+/** Os centros-base: quem TEM o custo a distribuir. */
+function centrosBaseDoRateio_() {
+  return String(param_('BASE_RATEIO') || '').split(',')
+    .map(function (n) { return normalizarCentroCusto_(String(n).trim()); })
+    .filter(function (n) { return !!n; });
+}
+
+/**
+ * Percentual de cada loja a partir dos paletes da competencia.
+ *
+ * Duas exclusoes, e as duas importam:
+ *
+ *  - loja marcada "Recebe Rateio = NAO" fica fora, inclusive do DENOMINADOR.
+ *    No numerador so, ela comeria uma fatia que ninguem recebe e o rateio
+ *    distribuiria menos que o custo inteiro.
+ *  - centro que esta em BASE_RATEIO fica fora mesmo que o cadastro diga
+ *    "Recebe = SIM". Ele e a ORIGEM do custo: receber a propria fatia e um
+ *    circulo. Confiar so no "Recebe" faria o rateio depender de o cadastro
+ *    estar certo — e na planilha do usuario esse campo e editado a mao.
+ *
+ * Nao forca a soma a dar exatamente 100: o rateio da planilha normaliza por
+ * Sigma% e fecha com o Resumo de qualquer jeito. Forcar sobra de centavo numa
+ * loja escolhida a dedo seria precisao falsa.
+ */
+function percentuaisDePaletes_(mesRef) {
+  const paletes = paletesDaCompetencia_(mesRef);
+  if (!paletes.total) {
+    return { ok: false, itens: [], total: 0,
+      mensagem: 'A competência ' + (paletes.competencia || mesRef) +
+        ' não tem paletes informados. Informe a quantidade por loja antes de aplicar no rateio.' };
+  }
+  const cadastrados = percentuaisDosCentros_();
+  const base = centrosBaseDoRateio_();
+  const fora = [];
+  const dentro = paletes.itens.filter(function (i) {
+    const c = cadastrados[i.centro];
+    if (base.indexOf(i.centro) !== -1) { fora.push(i.centro + ' (é base do rateio)'); return false; }
+    if (!c) { fora.push(i.centro + ' (não está no cadastro de lojas)'); return false; }
+    if (!c.recebe) { fora.push(i.centro + ' (Recebe Rateio = NAO)'); return false; }
+    return i.paletes > 0;
+  });
+  const somaDentro = dentro.reduce(function (t, i) { return t + i.paletes; }, 0);
+  if (!somaDentro) {
+    return { ok: false, itens: [], total: paletes.total, fora: fora,
+      mensagem: 'Nenhuma das lojas com paletes recebe rateio. Confira o cadastro de lojas ' +
+        'e o parâmetro BASE_RATEIO.' };
+  }
+  // Toda loja cadastrada que RECEBE entra no resultado, mesmo com zero palete:
+  // mandar so as lojas com palete deixaria o percentual ANTIGO da loja que nao
+  // enviou nada intacto, e ela continuaria pagando deposito sem receber carga.
+  const itens = Object.keys(cadastrados).sort().map(function (centro) {
+    const dela = dentro.filter(function (i) { return i.centro === centro; })[0];
+    const recebe = cadastrados[centro].recebe && base.indexOf(centro) === -1;
+    return {
+      centro: centro,
+      paletes: dela ? dela.paletes : 0,
+      percentual: recebe && dela ? dela.paletes / somaDentro : 0,
+      recebe: cadastrados[centro].recebe,
+    };
+  });
+  return { ok: true, itens: itens, total: paletes.total, paletesRateados: somaDentro, fora: fora,
+    competencia: paletes.competencia };
+}
+
 /**
  * Grava (substituindo) o bloco de percentuais de uma competencia.
  *
@@ -14999,14 +15223,321 @@ function webExcluirCentro(token, nome) {
  * coluna guarda e o que o rateio soma. Gravar 3,83 ali faria o centro receber
  * trezentas e oitenta e tres vezes a base.
  */
-function webSalvarRateioLote(token, dados) {
-  autorizarContextoWeb_(token, 'ADMIN');
+/** Grava (substituindo) o bloco de paletes de uma competencia. */
+function gravarPaletesCompetencia_(mesRef, itens, responsavel) {
+  exigirExecucaoMutacao_();
+  const alvo = normalizarMesReferencia_(mesRef);
+  const sheet = aba_(ABAS.PALETES_MENSAL, true);
+  garantirColunas_(sheet, TOTAL_COL_PM);
+  garantirCabecalhoAba_(sheet, ABAS.PALETES_MENSAL);
+
+  const mantidas = lerPaletesMensal_().filter(function (l) {
+    let m = '';
+    try { m = normalizarMesReferencia_(l[COL_PM.COMPETENCIA - 1]); } catch (e) { return true; }
+    return m !== alvo;
+  });
+  const agora = new Date();
+  const quem = String(responsavel || emailContextoAtual_() || 'sistema');
+  const novas = itens.map(function (i) {
+    const linha = new Array(TOTAL_COL_PM).fill('');
+    linha[COL_PM.COMPETENCIA - 1] = alvo;
+    linha[COL_PM.CENTRO - 1] = i.centro;
+    linha[COL_PM.PALETES - 1] = Number(i.paletes) || 0;
+    linha[COL_PM.ATUALIZADO - 1] = agora;
+    linha[COL_PM.RESPONSAVEL - 1] = quem;
+    return linha;
+  });
+
+  const todas = mantidas.concat(novas);
+  garantirLinhas_(sheet, Math.max(LINHAS_MINIMAS[ABAS.PALETES_MENSAL], todas.length + 50));
+  const ultima = sheet.getLastRow();
+  if (ultima >= 2) sheet.getRange(2, 1, ultima - 1, TOTAL_COL_PM).clearContent();
+  if (todas.length) {
+    sheet.getRange(2, 1, todas.length, TOTAL_COL_PM).setValues(todas);
+    sheet.getRange(2, COL_PM.PALETES, todas.length, 1).setNumberFormat('#,##0');
+    sheet.getRange(2, COL_PM.ATUALIZADO, todas.length, 1).setNumberFormat('dd/mm/yyyy HH:mm');
+    // Competencia como TEXTO: sem isto o Sheets le "2026-12" como data e guarda
+    // um Date. A leitura normaliza, mas gravar texto como texto evita na origem.
+    sheet.getRange(2, COL_PM.COMPETENCIA, todas.length, 1).setNumberFormat('@');
+  }
+  invalidarCachePaletesMensal_();
+  return novas.length;
+}
+
+/**
+ * Le a colagem de paletes: uma loja e uma quantidade por linha.
+ *
+ * Nao grava nada. A tela mostra o total para ser conferido contra o romaneio
+ * antes de confirmar — e o total de paletes e exatamente o tipo de numero que o
+ * operador sabe de cabeca, entao conferir custa nada e pega tudo.
+ */
+function analisarImportacaoPaletes_(texto) {
+  const cadastrados = percentuaisDosCentros_();
+  const itens = [];
+  const semCadastro = [];
+  const ignoradas = [];
+  const vistos = {};
+  String(texto == null ? '' : texto).split(/\r?\n/).forEach(function (bruta) {
+    const linha = String(bruta || '').trim();
+    if (!linha) return;
+    // Aceita TAB (colagem de planilha) e ponto e virgula. A virgula nao serve
+    // como separador: ela e separador DECIMAL em pt-BR, e "Loja 08,50" seria
+    // partido no lugar errado.
+    const partes = linha.split(/\t|;/).map(function (c) { return String(c).trim(); });
+    if (partes.length < 2) { ignoradas.push(linha); return; }
+    const nome = normalizarCentroCusto_(partes[0].replace(/\s+/g, ' '));
+    const qtd = valorImportadoParaNumero_(partes[partes.length - 1]);
+    if (!nome || qtd === null || !(qtd >= 0)) { ignoradas.push(linha); return; }
+    if (!cadastrados[nome]) { semCadastro.push(nome); return; }
+    if (vistos[nome] !== undefined) {
+      // Duas linhas da mesma loja SOMAM: quem envia em dois romaneios cola duas
+      // linhas, e pegar uma so perderia metade da carga dela.
+      itens[vistos[nome]].paletes += qtd;
+      return;
+    }
+    vistos[nome] = itens.length;
+    itens.push({ centro: nome, paletes: qtd });
+  });
+  return {
+    itens: itens,
+    quantidade: itens.length,
+    total: itens.reduce(function (t, i) { return t + i.paletes; }, 0),
+    semCadastro: semCadastro.filter(function (n, i, a) { return a.indexOf(n) === i; }),
+    ignoradas: ignoradas,
+  };
+}
+
+function webPaletes(token, mesRef) {
+  exigirPerfilToken_(token, PERFIS_ACESSO);
   const corrente = normalizarMesReferencia_(param_('MES_REFERENCIA'));
-  const alvo = normalizarMesReferencia_((dados && dados.competencia) || corrente);
+  const alvo = normalizarMesReferencia_(mesRef || corrente);
+  const paletes = paletesDaCompetencia_(alvo);
+  const porCentro = {};
+  paletes.itens.forEach(function (i) { porCentro[i.centro] = i.paletes; });
+  const cadastrados = percentuaisDosCentros_();
+  const base = centrosBaseDoRateio_();
+  const vigente = percentuaisDaCompetencia_(alvo);
+
+  const itens = Object.keys(cadastrados).sort().map(function (centro) {
+    return {
+      centro: centro,
+      paletes: porCentro[centro] === undefined ? '' : porCentro[centro],
+      recebe: cadastrados[centro].recebe,
+      base: base.indexOf(centro) !== -1,
+      percentualVigente: ((vigente.percentuais[centro] || { percentual: 0 }).percentual) * 100,
+    };
+  });
+  const previsao = percentuaisDePaletes_(alvo);
+  return {
+    competencia: alvo,
+    corrente: corrente,
+    competencias: competenciasDisponiveis_(),
+    editavel: alvo >= corrente,
+    itens: itens,
+    total: paletes.total,
+    origemPercentual: vigente.origem,
+    // O percentual que SAIRIA dos paletes, sem gravar nada: a tela compara com o
+    // vigente antes de o usuario aplicar.
+    previsao: previsao.ok ? previsao.itens.map(function (i) {
+      return { centro: i.centro, percentual: i.percentual * 100 };
+    }) : null,
+    previsaoMensagem: previsao.ok ? '' : previsao.mensagem,
+    fora: previsao.fora || [],
+    colunas: [col_('Centro de Custo'), col_('Paletes', 'numero'),
+      col_('% vigente', 'decimal'), col_('% pelos paletes', 'decimal')],
+    linhas: itens.map(function (i) {
+      const p = previsao.ok
+        ? (previsao.itens.filter(function (x) { return x.centro === i.centro; })[0] || { percentual: 0 })
+        : null;
+      return [i.centro, i.paletes === '' ? null : i.paletes, i.percentualVigente,
+        p ? p.percentual * 100 : null];
+    }),
+  };
+}
+
+/**
+ * Grava os paletes e JA aplica no rateio.
+ *
+ * Mesma decisao da importacao de depreciacao: gravar o numero e deixar o efeito
+ * para um segundo clique produz o estado em que o dado esta na planilha e o
+ * sistema nao sabe dele. Aqui isso seria pior, porque o rateio antigo continuaria
+ * valendo e ninguem perceberia.
+ *
+ * Em troca, a resposta diz exatamente o que se mexeu, loja por loja: redistribuir
+ * o custo do deposito entre as lojas e efeito grande para vir de uma colagem, e o
+ * operador tem de ver o de-para na hora, nao no fechamento.
+ */
+function aplicarPaletesNaCompetencia_(alvo, itens, rotulo) {
+  gravarPaletesCompetencia_(alvo, itens, emailContextoAtual_());
+  registrarLog_('Paletes da competência ' + alvo, rotulo + ' • ' + itens.length +
+    ' loja(s) • ' + numBR_(itens.reduce(function (t, i) { return t + (Number(i.paletes) || 0); }, 0), 0) +
+    ' palete(s)');
+  const calculo = percentuaisDePaletes_(alvo);
+  if (!calculo.ok) return { ok: true, aplicado: false, calculo: calculo, rateio: null };
+  const rateio = salvarRateioLote_(alvo, calculo.itens.map(function (i) {
+    return { centro: i.centro, percentual: i.percentual, recebe: i.recebe };
+  }), 'paletes da competência');
+  return { ok: true, aplicado: rateio.ok === true, calculo: calculo, rateio: rateio };
+}
+
+/** Resume o de-para do rateio para a mensagem, sem despejar 160 lojas. */
+function textoMudancaRateio_(rateio) {
+  if (!rateio) return '';
+  if (!rateio.ok) return ' O rateio NÃO foi atualizado: ' + rateio.mensagem;
+  if (!rateio.mudancas.length) return ' O rateio já estava igual ao que os paletes indicam.';
+  const grandes = rateio.mudancas.slice()
+    .sort(function (a, b) { return Math.abs(b.para - b.de) - Math.abs(a.para - a.de); })
+    .slice(0, 5)
+    .map(function (m) { return m.centro + ' ' + numBR_(m.de, 2) + '% → ' + numBR_(m.para, 2) + '%'; });
+  return ' Rateio atualizado em ' + rateio.mudancas.length + ' loja(s). Maiores mudanças: ' +
+    grandes.join(' • ') + '.' + (rateio.aviso || '');
+}
+
+function webPaletesImportar(token, texto, mesRef) {
+  autorizarContextoWeb_(token, 'ADMIN');
+  const alvo = normalizarMesReferencia_(mesRef || param_('MES_REFERENCIA'));
+  const r = analisarImportacaoPaletes_(texto);
+  if (!r.itens.length) {
+    return { ok: false, mensagem: 'Nenhuma linha da colagem casou com o cadastro de lojas. ' +
+      'Use uma loja e uma quantidade por linha, separadas por TAB ou ponto e vírgula.',
+      recusados: r.semCadastro.slice(0, 30) };
+  }
+  const efeito = aplicarPaletesNaCompetencia_(alvo, r.itens, 'importação');
+  return {
+    ok: true,
+    gravados: r.itens.length,
+    total: r.total,
+    recusados: r.semCadastro.slice(0, 30),
+    totalRecusados: r.semCadastro.length,
+    mensagem: r.itens.length + ' loja(s) e ' + numBR_(r.total, 0) + ' palete(s) gravados em ' +
+      alvo + '.' + textoMudancaRateio_(efeito.rateio) +
+      (r.semCadastro.length ? ' ' + r.semCadastro.length + ' loja(s) fora do cadastro não entraram.' : '') +
+      (r.ignoradas.length ? ' ' + r.ignoradas.length + ' linha(s) sem quantidade legível foram ignoradas.' : ''),
+    dados: webPaletes(token, alvo),
+  };
+}
+
+function webPaletesSalvarLote(token, dados) {
+  autorizarContextoWeb_(token, 'ADMIN');
+  const alvo = normalizarMesReferencia_((dados && dados.competencia) || param_('MES_REFERENCIA'));
+  const brutos = (dados && dados.itens) || [];
+  if (!brutos.length) return { ok: false, mensagem: 'Nenhuma loja foi enviada.' };
+  const cadastrados = percentuaisDosCentros_();
+  const itens = [];
+  for (let i = 0; i < brutos.length; i++) {
+    const nome = normalizarCentroCusto_(String(brutos[i].centro || '').trim());
+    if (!nome) return { ok: false, mensagem: 'Linha ' + (i + 1) + ': loja em branco.' };
+    if (!cadastrados[nome]) {
+      return { ok: false, mensagem: 'Loja não encontrada no cadastro: ' + nome + '.' };
+    }
+    const bruto = String(brutos[i].paletes === undefined || brutos[i].paletes === null
+      ? '' : brutos[i].paletes).trim();
+    if (bruto === '') continue;   // loja em branco nao e zero: e "nao informado"
+    const qtd = valorImportadoParaNumero_(bruto);
+    if (qtd === null || !isFinite(qtd) || qtd < 0 || qtd > 1000000) {
+      return { ok: false, mensagem: nome + ': a quantidade de paletes precisa ser um número ' +
+        'entre 0 e 1.000.000. Recebi "' + bruto + '".' };
+    }
+    itens.push({ centro: nome, paletes: qtd });
+  }
+  if (!itens.length) {
+    return { ok: false, mensagem: 'Nenhuma quantidade foi informada. Deixar tudo em branco ' +
+      'apagaria a contagem da competência; para isso use "Excluir os paletes da competência".' };
+  }
+  const efeito = aplicarPaletesNaCompetencia_(alvo, itens, 'digitação');
+  return {
+    ok: true,
+    mensagem: itens.length + ' loja(s) e ' +
+      numBR_(itens.reduce(function (t, i) { return t + i.paletes; }, 0), 0) +
+      ' palete(s) gravados em ' + alvo + '.' + textoMudancaRateio_(efeito.rateio),
+    dados: webPaletes(token, alvo),
+  };
+}
+
+/** Aplica no rateio os paletes JA gravados, sem regravar a contagem. */
+function webPaletesAplicarNoRateio(token, mesRef) {
+  autorizarContextoWeb_(token, 'ADMIN');
+  const alvo = normalizarMesReferencia_(mesRef || param_('MES_REFERENCIA'));
+  const calculo = percentuaisDePaletes_(alvo);
+  if (!calculo.ok) return { ok: false, mensagem: calculo.mensagem };
+  const rateio = salvarRateioLote_(alvo, calculo.itens.map(function (i) {
+    return { centro: i.centro, percentual: i.percentual, recebe: i.recebe };
+  }), 'paletes da competência');
+  if (!rateio.ok) return { ok: false, mensagem: rateio.mensagem };
+  return { ok: true,
+    mensagem: 'Rateio de ' + alvo + ' recalculado a partir de ' + numBR_(calculo.paletesRateados, 0) +
+      ' palete(s).' + textoMudancaRateio_(rateio),
+    dados: webPaletes(token, alvo) };
+}
+
+/**
+ * Dono unico da gravacao do rateio de uma competencia.
+ *
+ * V4.51: extraido de webSalvarRateioLote porque agora ha DOIS caminhos que
+ * gravam percentual — o ajuste manual e a aplicacao dos paletes. Tudo o que vale
+ * para um vale para o outro: competencia encerrada nao recebe, o espelho em
+ * Centros so vale para a corrente, e o Log tem de registrar o de-para.
+ *
+ * Deixar isso duplicado seria repetir o defeito que mais voltou neste projeto,
+ * agora com dinheiro: uma rota respeitando a trava do mes encerrado e a outra
+ * nao. A regra estatica em conferir_paletes_rateio.js proibe
+ * gravarPercentuaisCompetencia_ fora daqui.
+ */
+function salvarRateioLote_(alvo, limpos, rotuloOrigem) {
+  const corrente = normalizarMesReferencia_(param_('MES_REFERENCIA'));
   if (alvo < corrente) {
     return { ok: false, mensagem: 'A competência ' + alvo + ' já foi encerrada. ' +
       'Os percentuais dela ficam como estão, que é o motivo de existirem por competência.' };
   }
+  const anterior = percentuaisDaCompetencia_(alvo);
+  gravarPercentuaisCompetencia_(alvo, limpos, emailContextoAtual_());
+
+  // Espelha na aba Centros so quando e a competencia corrente: as formulas da
+  // planilha leem Centros!B e nao conhecem competencia.
+  const mapa = {};
+  limpos.forEach(function (i) { mapa[i.centro] = { percentual: i.percentual, recebe: i.recebe }; });
+  if (alvo === corrente) espelharPercentuaisNosCentros_(mapa);
+
+  invalidarCacheInicio_();
+  const mudancas = limpos.filter(function (i) {
+    const a = anterior.percentuais[i.centro];
+    return !a || Math.abs(a.percentual - i.percentual) > 1e-9 || a.recebe !== i.recebe;
+  });
+  registrarLog_('Rateio da competência ' + alvo,
+    (rotuloOrigem ? rotuloOrigem + ' • ' : '') +
+    mudancas.length + ' centro(s) alterado(s): ' + (mudancas.map(function (i) {
+      const a = anterior.percentuais[i.centro];
+      return i.centro + ' ' + ((a ? a.percentual : 0) * 100).toFixed(3) + '% -> ' +
+        (i.percentual * 100).toFixed(3) + '%';
+    }).join(' • ') || 'nenhum valor mudou'));
+
+  const soma = limpos.reduce(function (t, i) { return t + i.percentual; }, 0) * 100;
+  // A soma nao BLOQUEIA: o rateio e normalizado por Sigma% e fecha com o Resumo de
+  // qualquer jeito. Mas somar diferente de 100 quase sempre e digitacao pela metade,
+  // e o operador precisa saber disso agora, nao no fechamento.
+  const aviso = Math.abs(soma - 100) > 0.01
+    ? ' Atenção: os percentuais somam ' + soma.toFixed(3) + '%, não 100%. ' +
+      'O rateio é normalizado e continua fechando com o Resumo, mas confira se ficou faltando alguém.'
+    : '';
+  return {
+    ok: true,
+    soma: soma,
+    competencia: alvo,
+    alterados: mudancas.length,
+    mudancas: mudancas.map(function (i) {
+      const a = anterior.percentuais[i.centro];
+      return { centro: i.centro, de: (a ? a.percentual : 0) * 100, para: i.percentual * 100 };
+    }),
+    aviso: aviso,
+    mensagem: 'Rateio de ' + alvo + ' gravado — ' + mudancas.length +
+      ' centro(s) alterado(s).' + aviso,
+  };
+}
+
+function webSalvarRateioLote(token, dados) {
+  autorizarContextoWeb_(token, 'ADMIN');
+  const corrente = normalizarMesReferencia_(param_('MES_REFERENCIA'));
+  const alvo = normalizarMesReferencia_((dados && dados.competencia) || corrente);
   const itens = (dados && dados.itens) || [];
   if (!itens.length) return { ok: false, mensagem: 'Nenhum centro foi enviado.' };
 
@@ -15027,44 +15558,7 @@ function webSalvarRateioLote(token, dados) {
     }
     limpos.push({ centro: nome, percentual: percentual / 100, recebe: itens[i].recebe !== false });
   }
-
-  const anterior = percentuaisDaCompetencia_(alvo);
-  gravarPercentuaisCompetencia_(alvo, limpos, emailContextoAtual_());
-
-  // Espelha na aba Centros so quando e a competencia corrente: as formulas da
-  // planilha leem Centros!B e nao conhecem competencia.
-  const mapa = {};
-  limpos.forEach(function (i) { mapa[i.centro] = { percentual: i.percentual, recebe: i.recebe }; });
-  if (alvo === corrente) espelharPercentuaisNosCentros_(mapa);
-
-  invalidarCacheInicio_();
-  const mudancas = limpos.filter(function (i) {
-    const a = anterior.percentuais[i.centro];
-    return !a || Math.abs(a.percentual - i.percentual) > 1e-9 || a.recebe !== i.recebe;
-  });
-  registrarLog_('Rateio da competência ' + alvo,
-    mudancas.length + ' centro(s) alterado(s): ' + (mudancas.map(function (i) {
-      const a = anterior.percentuais[i.centro];
-      return i.centro + ' ' + ((a ? a.percentual : 0) * 100).toFixed(3) + '% -> ' +
-        (i.percentual * 100).toFixed(3) + '%';
-    }).join(' • ') || 'nenhum valor mudou'));
-
-  const soma = limpos.reduce(function (s, i) { return s + i.percentual; }, 0) * 100;
-  // A soma nao BLOQUEIA: o rateio e normalizado por Sigma% e fecha com o Resumo de
-  // qualquer jeito. Mas somar diferente de 100 quase sempre e digitacao pela metade,
-  // e o operador precisa saber disso agora, nao no fechamento.
-  const aviso = Math.abs(soma - 100) > 0.01
-    ? ' Atenção: os percentuais somam ' + soma.toFixed(3) + '%, não 100%. ' +
-      'O rateio é normalizado e continua fechando com o Resumo, mas confira se ficou faltando alguém.'
-    : '';
-  return {
-    ok: true,
-    soma: soma,
-    competencia: alvo,
-    alterados: mudancas.length,
-    mensagem: 'Rateio de ' + alvo + ' gravado — ' + mudancas.length +
-      ' centro(s) alterado(s).' + aviso,
-  };
+  return salvarRateioLote_(alvo, limpos, 'ajuste manual');
 }
 
 // ============================================================ V4.9: orçamento por centro
@@ -17872,6 +18366,7 @@ function invalidarCachesDaAba_(aba) {
   if (aba === ABAS.ODOMETRO) invalidarCacheOdometro_();
   if (aba === ABAS.VEICULOS) VEICULOS_EXEC_CACHE_ = null;
   if (aba === ABAS.DEPRECIACAO_MENSAL) { invalidarCacheDepreciacaoMensal_(); DEP_MENSAL_INDICE_EXEC_ = null; }
+  if (aba === ABAS.PALETES_MENSAL) invalidarCachePaletesMensal_();
   if (aba === ABAS.CENTROS) CENTROS_EXEC_CACHE_ = null;
   invalidarCacheInicio_();
   invalidarCacheSaude_();
@@ -19745,6 +20240,8 @@ function restaurarDadosDeBackupSemLock_(backupId) {
     [ABAS.ORCAMENTO, TOTAL_COL_ORC],
     // V4.18: backup anterior a esta versão não a tem.
     [ABAS.DEPRECIACAO_MENSAL, TOTAL_COL_DM],
+    // V4.51: backup anterior a esta versao nao a tem.
+    [ABAS.PALETES_MENSAL, TOTAL_COL_PM],
   ].filter(function (esp) { return !!origem.getSheetByName(esp[0]); });
 
   // Primeiro valida o backup inteiro; só depois começa a escrever na base atual.
@@ -20460,6 +20957,9 @@ function zerarSistema_(escopo, confirmacao, opcoes) {
     // A depreciação da competência é MOVIMENTO, como o lançamento: sai junto
     // com os lançamentos. Mantê-la faria o mês zerado voltar a depreciar.
     limparLinhas(ABAS.DEPRECIACAO_MENSAL, [[1, TOTAL_COL_DM]]);
+    // Palete e MEDICAO do mes, como a depreciacao da competencia: sai junto
+    // com os lancamentos. Mantido, o mes zerado voltaria a ratear por ele.
+    limparLinhas(ABAS.PALETES_MENSAL, [[1, TOTAL_COL_PM]]);
     limparLinhas(ABAS.EXCLUIDOS, [[1, 3 + TOTAL_COL_LANC]]);
     if (zerarValores) {
       const veic = planilha.getSheetByName(ABAS.VEICULOS);

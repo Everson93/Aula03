@@ -765,37 +765,87 @@ ok('e o lote é feito sob lock',
   /webDepreciacaoAjustarDivergencias[\s\S]{0,900}LockService\.getScriptLock\(\)/.test(io_fonte()));
 
 console.log('\n11. Aba nova registrada em TODAS as listas');
-// Toda aba de dados tem de aparecer em sete lugares: criação, proteção, ordem,
-// cor, invalidação no onEdit, validação de backup e zeramento. Esquecer um
-// não quebra nada hoje — quebra meses depois, de um jeito difícil de ligar à
-// causa. Foi assim que Orçamento e Comprovantes ficaram invisíveis no menu
-// por duas versões (V4.11.1). Comprovantes saiu do sistema na V4.36; a regra
-// que guarda a REMOÇÃO completa está em conferir_telas.js.
-const ABAS_DE_DADOS = ['RATEIO_MENSAL', 'ORCAMENTO', 'DEPRECIACAO_MENSAL'];
-// Em vez de casar cada bloco por regex frágil, conta as ocorrências de cada
-// aba no fonte: as já consolidadas dão a referência do que é "estar em todas".
+// Toda aba de dados tem de aparecer em nove lugares: cabeçalho, largura, linhas
+// mínimas, criação, proteção, ordem, cor, invalidação no onEdit, validação de
+// backup e zeramento. Esquecer um não quebra nada hoje — quebra meses depois, de
+// um jeito difícil de ligar à causa. Foi assim que Orçamento e Comprovantes
+// ficaram invisíveis no menu por duas versões (V4.11.1).
+//
+// V4.51: a regra prendia a aba como ÚLTIMO item de cada lista
+// (`ABAS.DEPRECIACAO_MENSAL]`), então ela reprovava ao se acrescentar uma aba
+// nova CORRETAMENTE — e a saída fácil seria afrouxar a regra. Agora é por
+// PERTINÊNCIA: cada lista é localizada pelo seu próprio trecho e a aba é
+// procurada dentro dele, em qualquer posição. E vale para todas as abas
+// mensais, não só a última acrescentada: a próxima também não pode ser
+// esquecida.
 const fonteA = fs.readFileSync('Codigo.gs', 'utf8');
-function ocorrencias(nome) {
-  return (fonteA.match(new RegExp('ABAS\\.' + nome + '\\b', 'g')) || []).length;
-}
-const refs = ABAS_DE_DADOS.map(function (n) { return { nome: n, n: ocorrencias(n) }; });
-const minimoConsolidado = Math.min(
-  ocorrencias('RATEIO_MENSAL'), ocorrencias('ORCAMENTO'));
-ok('a aba nova aparece tantas vezes quanto as já consolidadas',
-  ocorrencias('DEPRECIACAO_MENSAL') >= minimoConsolidado - 2,
-  JSON.stringify(refs) + ' — mínimo das consolidadas: ' + minimoConsolidado);
 
-[['cabeçalho', /CABECALHOS\[ABAS\.DEPRECIACAO_MENSAL\]/],
- ['largura das colunas', /LARGURAS\[ABAS\.DEPRECIACAO_MENSAL\]/],
- ['linhas mínimas', /LINHAS_MINIMAS\[ABAS\.DEPRECIACAO_MENSAL\]/],
- ['cor', /cores\[ABAS\.DEPRECIACAO_MENSAL\]/],
- ['criação', /ABAS\.FORNECEDORES, ABAS\.CARGA_BOMBA, ABAS\.RATEIO_MENSAL, ABAS\.ORCAMENTO,\s*\n\s*ABAS\.DEPRECIACAO_MENSAL\]/],
- ['proteção', /ABAS\.DEPRECIACAO_MENSAL\]\.forEach\(function\(n\)\{ exigirFolha/],
- ['invalidação no onEdit', /ABAS\.DEPRECIACAO_MENSAL\]\.indexOf\(nomeAba\)/],
- ['validação de backup', /\[ABAS\.DEPRECIACAO_MENSAL, TOTAL_COL_DM\]/],
- ['zeramento do sistema', /limparLinhas\(ABAS\.DEPRECIACAO_MENSAL/],
+// Cada lista: um recorte do fonte que a localiza, e o nome amigável.
+function recorte(nome, re) {
+  const m = re.exec(fonteA);
+  return { nome: nome, texto: m ? m[0] : '' };
+}
+const LISTAS = [
+  recorte('criação', /\[ABAS\.CENTROS, ABAS\.VEICULOS[\s\S]{0,400}?\]\s*\n\s*\.forEach/),
+  recorte('proteção', /\[ABAS\.DASHBOARD,ABAS\.RATEIO[\s\S]{0,400}?\]\.forEach\(function\(n\)\{ exigirFolha/),
+  recorte('ordem das abas', /const ordem = \[ABAS\.CENTRAL_OPERACIONAL[\s\S]{0,600}?\];/),
+  recorte('invalidação no onEdit', /if \(\[ABAS\.PARAMETROS, ABAS\.VEICULOS[\s\S]{0,400}?\]\.indexOf\(nomeAba\)/),
+  recorte('validação de backup', /const especificacoes = \[[\s\S]{0,1200}?\]\.filter/),
+];
+// O zeramento tem DOIS escopos, e a diferença é de projeto:
+//   - movimento: apagado sempre. É o que a competência mediu.
+//   - tudo: cadastro e política, só no apagamento completo.
+// O que importa provar é que toda aba mensal está em EXATAMENTE UM dos dois. A
+// que ficar fora dos dois sobrevive ao zeramento em silêncio e envenena a base
+// nova — e isso aparece como número errado muito longe da causa.
+const ZERA_MOVIMENTO = (/limparLinhas\(ABAS\.LANCAMENTOS[\s\S]{0,1200}?limparLinhas\(ABAS\.EXCLUIDOS[^\n]*/.exec(fonteA) || [''])[0];
+const ZERA_TUDO = (/if \(tudo\)[\s\S]{0,900}?limparLinhas\(ABAS\.ORCAMENTO[^\n]*/.exec(fonteA) || [''])[0];
+ok('o bloco de zeramento do movimento foi encontrado', !!ZERA_MOVIMENTO);
+ok('o bloco de zeramento completo foi encontrado', !!ZERA_TUDO);
+LISTAS.forEach(function (l) {
+  ok('a lista "' + l.nome + '" foi encontrada no fonte', !!l.texto,
+    'sem o recorte, todas as provas desta lista passariam vazias — é assim que ' +
+    'uma regra estática vira enfeite');
+});
+
+// As abas MENSAIS: as que guardam um bloco por competência. Toda nova entra aqui.
+const ABAS_MENSAIS = ['RATEIO_MENSAL', 'ORCAMENTO', 'DEPRECIACAO_MENSAL', 'PALETES_MENSAL'];
+ABAS_MENSAIS.forEach(function (aba) {
+  const re = new RegExp('ABAS\\.' + aba + '\\b');
+  // O ` =` no fim não é detalhe: é o que separa o REGISTRO do simples USO.
+  // Sem ele, a leitura `LINHAS_MINIMAS[ABAS.PALETES_MENSAL]` dentro de
+  // gravarPaletesCompetencia_ fazia a regra aprovar uma aba cujo registro havia
+  // sido apagado — o mutante sobreviveu exatamente assim.
+  [['cabeçalho', new RegExp('CABECALHOS\\[ABAS\\.' + aba + '\\]\\s*=')],
+   ['largura das colunas', new RegExp('LARGURAS\\[ABAS\\.' + aba + '\\]\\s*=')],
+   ['linhas mínimas', new RegExp('LINHAS_MINIMAS\\[ABAS\\.' + aba + '\\]\\s*=')],
+   ['cor', new RegExp('cores\\[ABAS\\.' + aba + '\\]\\s*=')],
+  ].forEach(function (par) {
+    ok(aba + ' tem ' + par[0], par[1].test(fonteA), 'falta registrar a aba aqui');
+  });
+  LISTAS.forEach(function (l) {
+    ok(aba + ' está na lista "' + l.nome + '"', re.test(l.texto),
+      'a aba não aparece nesse trecho: ' + (l.texto ? l.texto.slice(0, 160) + '…' : '(recorte vazio)'));
+  });
+  const noMovimento = re.test(ZERA_MOVIMENTO);
+  const noTudo = re.test(ZERA_TUDO);
+  ok(aba + ' é zerada em exatamente um escopo', noMovimento !== noTudo,
+    'movimento: ' + noMovimento + ', tudo: ' + noTudo +
+    ' — nos dois é apagar duas vezes; em nenhum é sobreviver ao zeramento calada');
+});
+
+// E a CLASSIFICAÇÃO de cada uma, explícita: medição da competência sai com o
+// movimento, política só no apagamento completo. Mudar um lado exige editar
+// esta prova de propósito, em vez de acontecer por descuido.
+[['DEPRECIACAO_MENSAL', 'movimento'], ['PALETES_MENSAL', 'movimento'],
+ ['RATEIO_MENSAL', 'política'], ['ORCAMENTO', 'política'],
 ].forEach(function (par) {
-  ok('registrada em: ' + par[0], par[1].test(fonteA), 'falta registrar a aba aqui');
+  const re = new RegExp('ABAS\\.' + par[0] + '\\b');
+  const esperado = par[1] === 'movimento' ? ZERA_MOVIMENTO : ZERA_TUDO;
+  ok(par[0] + ' é ' + par[1], re.test(esperado),
+    par[1] === 'movimento'
+      ? 'medição do mês mantida faria o mês zerado voltar a ratear/depreciar pelo dado velho'
+      : 'política apagada junto com o movimento obrigaria a redigitar o rateio a cada limpeza');
 });
 
 console.log('\n12. A tela chama o que o servidor oferece');
