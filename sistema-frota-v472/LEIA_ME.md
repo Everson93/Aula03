@@ -5720,6 +5720,93 @@ arquivo inválido e o limite de 6 minutos para tratar. Decisão dele já tomada:
 terceiros fica **separado**, para comparar R$/palete próprio x terceiro, sem
 entrar no Resumo nem no lacre.
 
+## V4.52.0 — importar os paletes da planilha de verdade
+
+O usuário mandou o arquivo que vai importar: `Paletes_Novembro_2026.xlsx`.
+Conferir o importador da V4.51 contra ele mostrou que **ele leria o arquivo
+errado**, e em silêncio.
+
+### Por que leria errado
+
+O leitor procurava um cabeçalho com "loja" e "palete" na mesma linha. A primeira
+aba do arquivo — a que ele leria por padrão — é um layout **lado a lado**, seis
+blocos de quatro colunas (CD/FLV/CP02 × própria/Vieira), com cabeçalho em duas
+linhas. Nada disso casa.
+
+Ele cairia no palpite "coluna A e coluna B", leria **só o CD da frota própria**,
+e depois rejeitaria todas as lojas, porque o arquivo identifica a loja por
+**código** (`L01`, `CB08`) e o cadastro por **nome** (`Loja 01`, `COMBO 08`).
+O usuário veria "nenhuma loja casou com o cadastro" e não saberia por quê.
+
+Três defeitos diferentes, e nenhum deles apareceria como erro.
+
+### O que o arquivo tem de bom
+
+A aba **"Viagens por loja"** é uma linha por loja, com colunas nomeadas, e traz
+mais do que eu tinha pedido:
+
+- `Paletes própria`, `Paletes Vieira`, `Paletes total` — a separação frota
+  própria × terceiro **já medida**, que é exatamente a comparação que ele
+  decidiu manter separada;
+- `Viagens contadas` e `KM ida+volta` / `KM total` — a base do "valor da viagem
+  de cada loja", o pedido original dele;
+- `Código` — a chave que casa com o cadastro.
+
+Novembro: 22.405 próprios + 5.798 Vieira = 28.203.
+
+### O que entrou
+
+- **`escolherAbaPaletes_`**: varre as abas e escolhe a que tem o layout rico. A
+  aba útil do arquivo é a **última**; pegar "a primeira" lia o arquivo errado
+  calado, que é o pior desfecho de uma importação.
+- **`lerLayoutViagensPorLoja_`**: exige `Código` **e** `Paletes total` na mesma
+  linha. Meia detecção leria a quantidade de lugar nenhum e descartaria o
+  arquivo inteiro.
+- **`centroDoCodigoDeLoja_`**: `L01 → Loja 01`, `CB08 → COMBO 08`. A coluna de
+  NOME do arquivo não serve de chave — ela traz "Loja 1" e "CB8", que não casam
+  com "Loja 01" nem "COMBO 08". Sem par, a loja vai para a lista de recusadas;
+  não se adivinha, porque adivinhar poria a carga de uma loja na conta de outra.
+- A aba Paletes Mensal ganhou **Paletes frota própria, Paletes terceiros,
+  Viagens e KM**, acrescentadas no fim — nenhuma coluna existente muda de letra.
+  A coluna `Paletes` continua sendo o **total**, que é o driver do rateio.
+- O leitor simples de duas colunas continua lá, para quando não houver esse
+  arquivo.
+
+### A decisão do usuário, e por que ela importa
+
+O driver do rateio é o **paletes TOTAL**, não só o da frota própria: a Vieira
+carrega no CD, então o depósito separou e carregou o palete mesmo sem levar.
+
+O caso que torna isso visível é a **Loja 08**: 5 paletes próprios contra 1.547
+da Vieira. Por total ela fica com ~5,5% do depósito; por "só própria", com
+praticamente zero — e o depósito trabalhou os 1.552.
+
+### Dois mutantes sobreviveram, e os dois eram buraco de verdade
+
+- **detecção pela metade**: aceitar `Código` sem `Paletes total`. Nenhum fixture
+  tinha um sem o outro.
+- **o resgate da linha antiga**. Linha gravada na V4.51 não tem a separação, e
+  sem resgate o R$/palete sumiria de toda loja importada antes. O resgate exige
+  os **dois** campos vazios. Com a condição frouxa (`!proprios` só), a **Loja
+  14** — própria 0, Vieira 1.069, que existe no arquivo dele — teria 1.069
+  paletes próprios inventados.
+
+O segundo só apareceu porque a prova passou a usar o **arquivo real** como
+fixture, extraído do .xlsx dele. Fixture inventado por mim não teria uma loja
+atendida só por terceiro.
+
+### Relatório
+
+"Custo por palete" passou a mostrar paletes, **frota própria**, **terceiros**,
+custo e **R$/palete próprio**. A divisão é pelos PRÓPRIOS, não pelo total:
+dividir pelo total faria a loja atendida por terceiro parecer baratíssima —
+justamente a que o terceiro atende.
+
+53 suítes, 2.252 provas. 135 em `conferir_paletes_rateio.js`. 9 mutantes mortos.
+
+**Precisa rodar "Instalar / atualizar sistema"**: quatro colunas novas na aba
+Paletes Mensal.
+
 # Pendente
 
 - **IPVA contado duas vezes no Resumo.** O usuário confirmou em 30/10/2026

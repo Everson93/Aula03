@@ -686,7 +686,7 @@ const BLOQUEIO_LOGIN_SEGUNDOS_ = 600;
 const PREFIXO_FALHA_LOGIN_ = 'LOGIN_FAIL_V46_';
 
 /** Blindagem operacional V4: saúde, autorreparo e backups sem abrir o editor. */
-const VERSAO_SISTEMA = '4.51.0';
+const VERSAO_SISTEMA = '4.52.0';
 const PASTA_BACKUPS_SISTEMA_ = 'Backups Sistema Frota';
 const PREFIXO_BACKUP_SISTEMA_ = 'Sistema_Frota_BACKUP_';
 const MAX_BACKUPS_SISTEMA_ = 30;
@@ -2228,8 +2228,11 @@ LINHAS_MINIMAS[ABAS.ORCAMENTO] = 12000;
 // 200 bens x 60 competencias: cinco anos sem precisar ampliar.
 LINHAS_MINIMAS[ABAS.DEPRECIACAO_MENSAL] = 12000;
 CABECALHOS[ABAS.PALETES_MENSAL] = ['Competência', 'Centro de Custo', 'Paletes',
-  'Atualizado em', 'Responsável'];
-LARGURAS[ABAS.PALETES_MENSAL] = [110, 200, 100, 150, 220];
+  'Atualizado em', 'Responsável',
+  // V4.52: acrescentadas no FIM, como sempre — nenhuma coluna existente muda de
+  // letra. Paletes (coluna C) continua sendo o TOTAL, que e o driver do rateio.
+  'Paletes frota própria', 'Paletes terceiros', 'Viagens', 'KM'];
+LARGURAS[ABAS.PALETES_MENSAL] = [110, 200, 100, 150, 220, 140, 130, 100, 110];
 LINHAS_MINIMAS[ABAS.PALETES_MENSAL] = 12000;
 
 /** Cria as abas de dados que ainda nao existem e padroniza o visual. */
@@ -8276,10 +8279,12 @@ const CATALOGO_RELATORIOS = {
     filtros: ['centro', 'categoria', 'veiculoResumo'],
     colunas: [
       ['Centro de Custo', '@', 180],
-      ['Paletes', '#,##0', 95],
+      ['Paletes', '#,##0', 90],
+      ['Frota própria', '#,##0', 105],
+      ['Terceiros', '#,##0', 95],
       ['Custo da frota própria', 'R$ #,##0.00', 160],
-      ['R$ / palete', 'R$ #,##0.000', 115],
-      ['% dos paletes', '0.00"%"', 110],
+      ['R$ / palete próprio', 'R$ #,##0.000', 140],
+      ['% dos paletes', '0.00"%"', 105],
     ],
   },
 
@@ -12235,7 +12240,7 @@ function relatorioCustoPorPalete_(centro, categoria, placa) {
   const mes = normalizarMesReferencia_(param_('MES_REFERENCIA'));
   const paletes = paletesDaCompetencia_(mes);
   const porCentroPaletes = {};
-  paletes.itens.forEach(function (i) { porCentroPaletes[i.centro] = i.paletes; });
+  paletes.itens.forEach(function (i) { porCentroPaletes[i.centro] = i; });
 
   const porCentro = {};
   filtrarResumo_(centro, categoria, placa).forEach(function (l) {
@@ -12252,28 +12257,40 @@ function relatorioCustoPorPalete_(centro, categoria, placa) {
 
   const grupos = Object.keys(porCentro).map(function (k) { return porCentro[k]; })
     .sort(function (a, b) { return compararCentroNatural_(a.centro, b.centro); });
-  const totalPaletes = grupos.reduce(function (t, g) {
-    return t + (Number(porCentroPaletes[g.centro]) || 0);
-  }, 0);
+  function somaDe(campo) {
+    return grupos.reduce(function (t, g) {
+      return t + (Number((porCentroPaletes[g.centro] || {})[campo]) || 0);
+    }, 0);
+  }
+  const totalPaletes = somaDe('paletes');
+  const totalProprios = somaDe('proprios');
+  const totalTerceiros = somaDe('terceiros');
   const totalCusto = grupos.reduce(function (t, g) { return t + g.custo; }, 0);
 
   return {
     titulo: 'Custo por palete — ' + mes,
     subtitulo: paletes.total
-      ? numBR_(paletes.total, 0) + ' palete(s) informados na competência. O custo é o da frota ' +
-        'própria da loja; o rateio do depósito continua na aba Rateio.'
+      ? numBR_(paletes.total, 0) + ' palete(s) na competência — ' + numBR_(paletes.proprios, 0) +
+        ' da frota própria e ' + numBR_(paletes.terceiros, 0) + ' de terceiros. O custo é o da ' +
+        'frota própria da loja; o rateio do depósito continua na aba Rateio.'
       : 'Nenhum palete informado em ' + mes + '. Informe a quantidade por loja na tela de Paletes.',
     colunas: [col_('Centro de Custo'), col_('Paletes', 'numero'),
-      col_('Custo da frota própria', 'moeda'), col_('R$ / palete', 'moeda3'),
+      col_('Frota própria', 'numero'), col_('Terceiros', 'numero'),
+      col_('Custo da frota própria', 'moeda'), col_('R$ / palete próprio', 'moeda3'),
       col_('% dos paletes', 'decimal')],
     linhas: grupos.map(function (g) {
-      const qtd = Number(porCentroPaletes[g.centro]) || 0;
-      return [g.centro, qtd || null, g.custo,
-        qtd > 0 ? g.custo / qtd : null,
+      const d = porCentroPaletes[g.centro] || {};
+      const qtd = Number(d.paletes) || 0;
+      // O R$/palete divide pelos paletes PROPRIOS, nao pelo total: o custo da
+      // linha e o da frota propria. Dividir pelo total faria a loja atendida
+      // por terceiro parecer baratissima — justo a que o terceiro atende.
+      const proprios = Number(d.proprios) || 0;
+      return [g.centro, qtd || null, proprios || null, Number(d.terceiros) || null, g.custo,
+        proprios > 0 ? g.custo / proprios : null,
         totalPaletes > 0 && qtd > 0 ? (qtd / totalPaletes) * 100 : null];
     }),
-    totais: [null, totalPaletes || null, totalCusto,
-      totalPaletes > 0 ? totalCusto / totalPaletes : null, null],
+    totais: [null, totalPaletes || null, totalProprios || null, totalTerceiros || null, totalCusto,
+      totalProprios > 0 ? totalCusto / totalProprios : null, null],
   };
 }
 
@@ -14451,7 +14468,8 @@ function competenciasComRateio_() {
  * que a regra de competencia encerrada, o espelho em Centros e o Log nao podem
  * divergir entre os dois caminhos.
  */
-const COL_PM = { COMPETENCIA: 1, CENTRO: 2, PALETES: 3, ATUALIZADO: 4, RESPONSAVEL: 5 };
+const COL_PM = { COMPETENCIA: 1, CENTRO: 2, PALETES: 3, ATUALIZADO: 4, RESPONSAVEL: 5,
+  PROPRIOS: 6, TERCEIROS: 7, VIAGENS: 8, KM: 9 };
 const TOTAL_COL_PM = totalColunas_(COL_PM);
 
 let PALETES_MENSAL_EXEC_CACHE_ = null;
@@ -14490,15 +14508,34 @@ function paletesDaCompetencia_(mesRef) {
     // Duas linhas da mesma loja na mesma competencia SOMAM. Pegar a primeira
     // perderia metade da contagem de quem envia em dois romaneios, e o rateio
     // sairia errado sem erro nenhum.
-    porCentro[centro] = (porCentro[centro] || 0) + (Number(l[COL_PM.PALETES - 1]) || 0);
+    const atual = porCentro[centro] || (porCentro[centro] =
+      { paletes: 0, proprios: 0, terceiros: 0, viagens: 0, km: 0 });
+    atual.paletes += Number(l[COL_PM.PALETES - 1]) || 0;
+    atual.proprios += Number(l[COL_PM.PROPRIOS - 1]) || 0;
+    atual.terceiros += Number(l[COL_PM.TERCEIROS - 1]) || 0;
+    atual.viagens += Number(l[COL_PM.VIAGENS - 1]) || 0;
+    atual.km += Number(l[COL_PM.KM - 1]) || 0;
   });
   const itens = Object.keys(porCentro).sort().map(function (centro) {
-    return { centro: centro, paletes: porCentro[centro] };
+    const d = porCentro[centro];
+    // Linha gravada ANTES de a separacao existir (V4.51) nao tem propria nem
+    // terceiros. Sem este resgate, o R$/palete sumiria de toda loja antiga: o
+    // relatorio divide pelos PROPRIOS. Com os DOIS vazios, o que se contou foi
+    // a frota propria — era o unico numero que existia.
+    //
+    // A condicao exige os dois: uma loja com 0 proprios e 1.547 de terceiros e
+    // medicao de verdade, e transformar isso em 1.547 proprios seria inventar.
+    const semSeparacao = !d.proprios && !d.terceiros;
+    return { centro: centro, paletes: d.paletes,
+      proprios: semSeparacao ? d.paletes : d.proprios,
+      terceiros: d.terceiros, viagens: d.viagens, km: d.km };
   });
   return {
     competencia: alvo,
     itens: itens,
     total: itens.reduce(function (t, i) { return t + i.paletes; }, 0),
+    proprios: itens.reduce(function (t, i) { return t + i.proprios; }, 0),
+    terceiros: itens.reduce(function (t, i) { return t + i.terceiros; }, 0),
   };
 }
 
@@ -15245,6 +15282,14 @@ function gravarPaletesCompetencia_(mesRef, itens, responsavel) {
     linha[COL_PM.PALETES - 1] = Number(i.paletes) || 0;
     linha[COL_PM.ATUALIZADO - 1] = agora;
     linha[COL_PM.RESPONSAVEL - 1] = quem;
+    // Sem medicao propria, o total responde pela frota propria: e o que a
+    // colagem simples informa. Inventar zero em "terceiros" seria afirmar que
+    // nao houve terceiro, e isso ninguem mediu.
+    linha[COL_PM.PROPRIOS - 1] = i.proprios === undefined || i.proprios === null
+      ? (Number(i.paletes) || 0) : (Number(i.proprios) || 0);
+    linha[COL_PM.TERCEIROS - 1] = Number(i.terceiros) || 0;
+    linha[COL_PM.VIAGENS - 1] = Number(i.viagens) || 0;
+    linha[COL_PM.KM - 1] = Number(i.km) || 0;
     return linha;
   });
 
@@ -15255,6 +15300,7 @@ function gravarPaletesCompetencia_(mesRef, itens, responsavel) {
   if (todas.length) {
     sheet.getRange(2, 1, todas.length, TOTAL_COL_PM).setValues(todas);
     sheet.getRange(2, COL_PM.PALETES, todas.length, 1).setNumberFormat('#,##0');
+    sheet.getRange(2, COL_PM.PROPRIOS, todas.length, 4).setNumberFormat('#,##0');
     sheet.getRange(2, COL_PM.ATUALIZADO, todas.length, 1).setNumberFormat('dd/mm/yyyy HH:mm');
     // Competencia como TEXTO: sem isto o Sheets le "2026-12" como data e guarda
     // um Date. A leitura normaliza, mas gravar texto como texto evita na origem.
@@ -15307,6 +15353,317 @@ function analisarImportacaoPaletes_(texto) {
   };
 }
 
+/** Teto de linhas lidas da planilha de origem. Romaneio nao tem 5.000 lojas. */
+const LIMITE_LINHAS_PLANILHA_PALETES_ = 5000;
+
+/**
+ * Acha a coluna da loja e a da quantidade pelo CABECALHO.
+ *
+ * Um romaneio de WMS vem com dez colunas e o cabecalho nem sempre na linha 1.
+ * Exigir "coluna A e coluna B" obrigaria o usuario a editar o arquivo antes —
+ * e arquivo editado a mao antes de importar e onde entra o erro que ninguem ve.
+ *
+ * As duas colunas tem de estar na MESMA linha. Achar "loja" na linha 2 e
+ * "paletes" na linha 7 nao e um cabecalho: e coincidencia, e seguir com isso
+ * leria duas colunas que nao se correspondem.
+ */
+function colunasDePaletes_(valores) {
+  const reLoja = /\b(loja|centro|destino|filial|unidade|cliente)\b/i;
+  const reQtd = /(palete|pallet|quantidade|\bqtde?\b|\bqt\b|volume)/i;
+  const ate = Math.min(valores.length, 15);
+  for (let i = 0; i < ate; i++) {
+    let loja = -1, qtd = -1;
+    for (let j = 0; j < valores[i].length; j++) {
+      const texto = String(valores[i][j] == null ? '' : valores[i][j]).trim();
+      if (!texto) continue;
+      if (loja === -1 && reLoja.test(texto)) loja = j;
+      else if (qtd === -1 && reQtd.test(texto)) qtd = j;
+    }
+    if (loja !== -1 && qtd !== -1) {
+      return { loja: loja, qtd: qtd, cabecalho: i, detectado: true,
+        rotuloLoja: String(valores[i][loja]).trim(), rotuloQtd: String(valores[i][qtd]).trim() };
+    }
+  }
+  // Sem cabecalho reconhecido: A e B, e a previa DIZ que foi palpite.
+  return { loja: 0, qtd: 1, cabecalho: -1, detectado: false, rotuloLoja: '', rotuloQtd: '' };
+}
+
+/**
+ * Quantidade de uma celula.
+ *
+ * Celula que JA e numero vem como numero — sem passar pela heuristica de
+ * separador decimal. Ela existe para TEXTO colado, e aplicada a um numero de
+ * verdade ela erra: 1.234 gravado como numero viraria 1234, porque tres casas
+ * depois do ponto parecem separador de milhar.
+ */
+function quantidadeDeCelula_(celula) {
+  if (typeof celula === 'number') return isFinite(celula) ? celula : null;
+  return valorImportadoParaNumero_(celula);
+}
+
+/** Linha de total/subtotal, que nao e loja. */
+function ehLinhaDeTotal_(texto) {
+  return /^(total|totais|soma|subtotal|geral|total\s+geral)\b/i.test(String(texto || '').trim());
+}
+
+/** Texto comparavel: sem acento, sem maiuscula, espacos colapsados. */
+function chaveTextoSimples_(valor) {
+  return String(valor == null ? '' : valor).normalize('NFD')
+    .replace(/[̀-ͯ]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
+}
+
+/**
+ * Converte o codigo de loja do arquivo no nome do centro de custo.
+ *
+ * O arquivo identifica a loja por CODIGO (L01, CB08) e o cadastro por NOME
+ * ("Loja 01", "COMBO 08"). A coluna de nome do arquivo nao serve de chave: ela
+ * traz "Loja 1" e "CB8", que nao casam com "Loja 01" nem com "COMBO 08".
+ *
+ * A regra e do arquivo do usuario, nao uma lei do sistema — por isso tenta
+ * varias formas e, se nenhuma casar, devolve null para a loja aparecer na lista
+ * de recusadas, em vez de ser adivinhada.
+ */
+function centroDoCodigoDeLoja_(codigo, nomeNoArquivo, cadastrados) {
+  const porChave = {};
+  Object.keys(cadastrados || {}).forEach(function (nome) { porChave[chaveCentro_(nome)] = nome; });
+
+  const candidatos = [];
+  const bruto = String(codigo == null ? '' : codigo).trim();
+  const m = /^(L|CB)\s*0*(\d{1,3})$/i.exec(bruto);
+  if (m) {
+    const n = ('0' + m[2]).slice(-2);
+    candidatos.push((m[1].toUpperCase() === 'L' ? 'Loja ' : 'COMBO ') + n);
+  }
+  if (bruto) candidatos.push(bruto);
+  if (nomeNoArquivo) candidatos.push(String(nomeNoArquivo).trim());
+
+  for (let i = 0; i < candidatos.length; i++) {
+    const achado = porChave[chaveCentro_(candidatos[i])];
+    if (achado) return achado;
+  }
+  return null;
+}
+
+/**
+ * O layout "uma linha por loja, colunas nomeadas" — o do arquivo do usuario.
+ *
+ * Ele tem o que a colagem simples nao tem: paletes da frota PROPRIA e de
+ * TERCEIROS separados, viagens e KM. Ler so uma coluna de total jogaria fora
+ * justamente a separacao que ele quer para comparar frota propria com a
+ * transportadora.
+ *
+ * Devolve null quando o cabecalho nao e este — e ai quem chama cai no leitor
+ * simples de duas colunas.
+ */
+function lerLayoutViagensPorLoja_(valores) {
+  const ate = Math.min(valores.length, 12);
+  for (let i = 0; i < ate; i++) {
+    const mapa = {};
+    for (let j = 0; j < valores[i].length; j++) {
+      const chave = chaveTextoSimples_(valores[i][j]);
+      if (chave && mapa[chave] === undefined) mapa[chave] = j;
+    }
+    const codigo = mapa['codigo'];
+    const total = mapa['paletes total'];
+    // Exige CODIGO e PALETES TOTAL na MESMA linha. Qualquer um dos dois
+    // sozinho e coincidencia, e seguir com isso leria colunas que nao se
+    // correspondem.
+    if (codigo === undefined || total === undefined) continue;
+    return {
+      cabecalho: i,
+      codigo: codigo,
+      total: total,
+      nome: mapa['loja'],
+      proprios: mapa['paletes propria'],
+      terceiros: mapa['paletes vieira'] !== undefined ? mapa['paletes vieira'] : mapa['paletes terceiros'],
+      viagens: mapa['viagens contadas total'] !== undefined
+        ? mapa['viagens contadas total'] : mapa['viagens'],
+      km: mapa['km total'],
+    };
+  }
+  return null;
+}
+
+/**
+ * Escolhe a aba a ler quando o usuario nao informa uma.
+ *
+ * A PRIMEIRA aba do arquivo dele e um layout lado a lado com seis blocos, que
+ * nenhum leitor entende; a aba util esta no fim. Pegar "a primeira" leria o
+ * arquivo errado em silencio, que e o pior desfecho possivel numa importacao.
+ */
+function escolherAbaPaletes_(origem) {
+  const folhas = origem.getSheets();
+  for (let i = 0; i < folhas.length; i++) {
+    const f = folhas[i];
+    const ultima = Math.min(f.getLastRow(), 12);
+    if (ultima < 1) continue;
+    const amostra = f.getRange(1, 1, ultima, Math.max(f.getLastColumn(), 2)).getValues();
+    if (lerLayoutViagensPorLoja_(amostra)) return f;
+  }
+  return folhas[0];
+}
+
+/**
+ * Le os paletes de OUTRA planilha do Drive. Nao grava nada.
+ *
+ * Mesmo caminho do "Importar MAPA antigo": o arquivo vai para o Drive
+ * convertido em Planilha Google e o usuario cola o link. Melhor que upload pelo
+ * navegador — sem limite de tamanho da pagina, e fica registrado qual arquivo
+ * foi usado.
+ */
+function lerPlanilhaPaletes_(link, nomeAba) {
+  const id = extrairIdPlanilha_(link);
+  if (!id) {
+    return { ok: false, mensagem: 'Não consegui identificar a planilha nesse link. ' +
+      'Cole o endereço completo do Drive, ou só o ID.' };
+  }
+  let origem;
+  try { origem = SpreadsheetApp.openById(id); }
+  catch (e) {
+    return { ok: false, mensagem: 'Não consegui abrir essa planilha: ' + e.message +
+      ' Confira se ela está no Drive, convertida para Planilhas Google, e se você tem acesso.' };
+  }
+  const abas = origem.getSheets().map(function (a) { return a.getName(); });
+  const sheet = nomeAba ? origem.getSheetByName(nomeAba) : escolherAbaPaletes_(origem);
+  if (!sheet) {
+    return { ok: false, abas: abas,
+      mensagem: 'A planilha não tem aba chamada "' + nomeAba + '". Abas disponíveis: ' +
+        abas.join(', ') + '.' };
+  }
+  const ultima = Math.min(sheet.getLastRow(), LIMITE_LINHAS_PLANILHA_PALETES_);
+  if (ultima < 1) {
+    return { ok: false, abas: abas, aba: sheet.getName(),
+      mensagem: 'A aba "' + sheet.getName() + '" está vazia.' };
+  }
+  const valores = sheet.getRange(1, 1, ultima, Math.max(sheet.getLastColumn(), 2)).getValues();
+  const rico = lerLayoutViagensPorLoja_(valores);
+  const col = rico ? null : colunasDePaletes_(valores);
+
+  const cadastrados = percentuaisDosCentros_();
+  const itens = [];
+  const vistos = {};
+  const semCadastro = [];
+  const ignoradas = [];
+  const inicio = (rico ? rico.cabecalho : col.cabecalho) + 1;
+  function numeroDa(linha, indice) {
+    if (indice === undefined || indice === null) return 0;
+    const n = quantidadeDeCelula_(linha[indice]);
+    return n === null ? 0 : n;
+  }
+  for (let i = inicio; i < valores.length; i++) {
+    const linha = valores[i];
+    const bruto = String(linha[rico ? rico.codigo : col.loja] == null
+      ? '' : linha[rico ? rico.codigo : col.loja]).trim();
+    const rotulo = rico && rico.nome !== undefined ? String(linha[rico.nome] || '').trim() : bruto;
+    if (!bruto && !rotulo) continue;
+    if (ehLinhaDeTotal_(bruto) || ehLinhaDeTotal_(rotulo)) continue;
+    const qtd = quantidadeDeCelula_(linha[rico ? rico.total : col.qtd]);
+    if (qtd === null || !(qtd >= 0)) { ignoradas.push(rotulo || bruto); continue; }
+    const nome = rico
+      ? centroDoCodigoDeLoja_(bruto, rotulo, cadastrados)
+      : (cadastrados[normalizarCentroCusto_(bruto.replace(/\s+/g, ' '))]
+        ? normalizarCentroCusto_(bruto.replace(/\s+/g, ' ')) : null);
+    if (!nome) { semCadastro.push(rotulo || bruto); continue; }
+    const dados = {
+      centro: nome,
+      paletes: qtd,
+      proprios: rico ? numeroDa(linha, rico.proprios) : qtd,
+      terceiros: rico ? numeroDa(linha, rico.terceiros) : 0,
+      viagens: rico ? numeroDa(linha, rico.viagens) : 0,
+      km: rico ? numeroDa(linha, rico.km) : 0,
+    };
+    // A mesma loja em varias linhas SOMA: romaneio por viagem traz a loja uma
+    // vez por viagem, e pegar so a primeira perderia o resto da carga dela.
+    if (vistos[nome] !== undefined) {
+      const alvo = itens[vistos[nome]];
+      ['paletes', 'proprios', 'terceiros', 'viagens', 'km'].forEach(function (c) {
+        alvo[c] += dados[c];
+      });
+      continue;
+    }
+    vistos[nome] = itens.length;
+    itens.push(dados);
+  }
+  return {
+    ok: true,
+    id: id,
+    abas: abas,
+    aba: sheet.getName(),
+    linhasLidas: valores.length,
+    truncada: sheet.getLastRow() > LIMITE_LINHAS_PLANILHA_PALETES_,
+    layout: rico ? 'viagens-por-loja' : 'duas-colunas',
+    colunas: rico
+      ? { detectado: true, rotuloLoja: 'Código', rotuloQtd: 'Paletes total', cabecalho: rico.cabecalho }
+      : col,
+    proprios: itens.reduce(function (t, i) { return t + i.proprios; }, 0),
+    terceiros: itens.reduce(function (t, i) { return t + i.terceiros; }, 0),
+    itens: itens,
+    quantidade: itens.length,
+    total: itens.reduce(function (t, i) { return t + i.paletes; }, 0),
+    semCadastro: semCadastro.filter(function (n, i, a) { return a.indexOf(n) === i; }),
+    ignoradas: ignoradas.slice(0, 30),
+    totalIgnoradas: ignoradas.length,
+  };
+}
+
+/**
+ * Primeiro passo: le e devolve o que SERIA gravado.
+ *
+ * A colagem dispensa previa porque o usuario ve o que colou. Um arquivo, nao:
+ * ele nao sabe qual coluna o sistema leu nem quantas linhas entenderam. Sem a
+ * previa, a deteccao de coluna erraria calada e o rateio inteiro sairia errado
+ * a partir de um numero que ninguem conferiu.
+ */
+function webPaletesAnalisarPlanilha(token, link, nomeAba) {
+  autorizarContextoWeb_(token, 'ADMIN');
+  const r = lerPlanilhaPaletes_(link, nomeAba);
+  if (!r.ok) return r;
+  return {
+    ok: true,
+    aba: r.aba,
+    abas: r.abas,
+    quantidade: r.quantidade,
+    total: r.total,
+    colunas: r.colunas,
+    truncada: r.truncada,
+    linhasLidas: r.linhasLidas,
+    amostra: r.itens.slice(0, 10),
+    semCadastro: r.semCadastro.slice(0, 30),
+    totalSemCadastro: r.semCadastro.length,
+    ignoradas: r.ignoradas,
+    totalIgnoradas: r.totalIgnoradas,
+  };
+}
+
+/** Segundo passo: grava e aplica no rateio, depois de o usuario ver o total. */
+function webPaletesImportarPlanilha(token, link, nomeAba, mesRef) {
+  autorizarContextoWeb_(token, 'ADMIN');
+  const alvo = normalizarMesReferencia_(mesRef || param_('MES_REFERENCIA'));
+  const r = lerPlanilhaPaletes_(link, nomeAba);
+  if (!r.ok) return r;
+  if (!r.itens.length) {
+    return { ok: false, mensagem: 'Nenhuma linha da planilha casou com o cadastro de lojas. ' +
+      (r.colunas.detectado
+        ? 'Li a coluna "' + r.colunas.rotuloLoja + '" como loja.'
+        : 'Não reconheci o cabeçalho e li a coluna A como loja.'),
+      recusados: r.semCadastro.slice(0, 30) };
+  }
+  const efeito = aplicarPaletesNaCompetencia_(alvo, r.itens, 'planilha ' + r.id + ' / ' + r.aba);
+  return {
+    ok: true,
+    gravados: r.itens.length,
+    total: r.total,
+    recusados: r.semCadastro.slice(0, 30),
+    totalRecusados: r.semCadastro.length,
+    mensagem: r.itens.length + ' loja(s) e ' + numBR_(r.total, 0) + ' palete(s) importados da aba "' +
+      r.aba + '" para ' + alvo + '.' + textoMudancaRateio_(efeito.rateio) +
+      (r.semCadastro.length ? ' ' + r.semCadastro.length + ' loja(s) fora do cadastro não entraram.' : '') +
+      (r.truncada ? ' ATENÇÃO: a planilha tem mais de ' + LIMITE_LINHAS_PLANILHA_PALETES_ +
+        ' linhas e só as primeiras foram lidas.' : ''),
+    dados: webPaletes(token, alvo),
+  };
+}
+
 function webPaletes(token, mesRef) {
   exigirPerfilToken_(token, PERFIS_ACESSO);
   const corrente = normalizarMesReferencia_(param_('MES_REFERENCIA'));
@@ -15335,6 +15692,8 @@ function webPaletes(token, mesRef) {
     editavel: alvo >= corrente,
     itens: itens,
     total: paletes.total,
+    proprios: paletes.proprios,
+    terceiros: paletes.terceiros,
     origemPercentual: vigente.origem,
     // O percentual que SAIRIA dos paletes, sem gravar nada: a tela compara com o
     // vigente antes de o usuario aplicar.

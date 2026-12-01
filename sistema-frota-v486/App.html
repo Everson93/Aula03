@@ -3761,7 +3761,11 @@
         '<select id="palMes" onchange="telaPaletes(this.value)" style="max-width:200px">' +
         opcoes + '</select></label>' +
         '<div class="kpi"><div class="rotulo">Paletes na competência</div>' +
-        '<div class="valor">' + num(d.total || 0, 0) + '</div></div></div>' +
+        '<div class="valor">' + num(d.total || 0, 0) + '</div></div>' +
+        '<div class="kpi"><div class="rotulo">Frota própria</div>' +
+        '<div class="valor">' + num(d.proprios || 0, 0) + '</div></div>' +
+        '<div class="kpi"><div class="rotulo">Terceiros</div>' +
+        '<div class="valor">' + num(d.terceiros || 0, 0) + '</div></div></div>' +
         (d.editavel ? '' : '<div class="ok-caixa">A competência ' + esc(PAL_COMPETENCIA) +
           ' já foi encerrada. A contagem pode ser consultada, mas o rateio dela não muda mais.</div>') +
         (d.previsaoMensagem ? '<div class="ok-caixa">' + esc(d.previsaoMensagem) + '</div>' : '') +
@@ -3779,7 +3783,21 @@
           : '') +
       '</div>' +
       (d.editavel
-        ? '<div class="cartao"><b>Colar do romaneio</b>' +
+        ? '<div class="cartao"><b>Importar de outra planilha</b>' +
+          '<p class="sub" style="margin:6px 0 10px">Suba o romaneio para o Drive ' +
+          '<b>convertido em Planilha Google</b> e cole o link aqui. O sistema procura as ' +
+          'colunas de loja e de paletes pelo cabeçalho e mostra o que entendeu <b>antes</b> ' +
+          'de gravar.</p>' +
+          '<div class="linha">' +
+            '<div style="flex:3"><label for="palLink">Link ou ID da planilha</label>' +
+            '<input type="text" id="palLink" placeholder="https://docs.google.com/spreadsheets/d/..."></div>' +
+            '<div style="flex:1"><label for="palAba">Aba (opcional)</label>' +
+            '<input type="text" id="palAba" placeholder="a primeira"></div>' +
+          '</div>' +
+          '<div style="margin-top:8px"><button class="acao secundaria" onclick="palAnalisar(this)">' +
+          '🔍 Conferir o que o arquivo tem</button></div>' +
+          '<div id="palPrevia" style="margin-top:10px"></div></div>' +
+          '<div class="cartao"><b>Colar do romaneio</b>' +
           '<p class="sub" style="margin:6px 0 10px">Uma loja e uma quantidade por linha, ' +
           'separadas por TAB (colagem de planilha) ou ponto e vírgula. Vírgula não serve de ' +
           'separador: em português ela é a vírgula decimal.</p>' +
@@ -3792,6 +3810,67 @@
     el('tela').innerHTML =
       '<h2 class="titulo">Paletes por loja</h2>' +
       '<p class="sub">Competência ' + esc(PAL_COMPETENCIA) + '.</p>' + corpo;
+  }
+
+  function palAnalisar(botao) {
+    var link = (el('palLink') || {}).value || '';
+    if (!link.trim()) { status('Cole o link da planilha.', true); return; }
+    el('palPrevia').innerHTML = '<div class="carregando">lendo a planilha…</div>';
+    comVigia(botao, 'Lendo…', function (pronto, erro) {
+      google.script.run.withSuccessHandler(function (r) {
+        pronto();
+        el('palPrevia').innerHTML = palPreviaHtml(r);
+      }).withFailureHandler(function (e) {
+        pronto();
+        el('palPrevia').innerHTML = '<div class="erro-caixa">' + esc(e.message) + '</div>';
+      }).webPaletesAnalisarPlanilha(TOKEN, link, (el('palAba') || {}).value || '');
+    });
+  }
+
+  function palPreviaHtml(r) {
+    if (!r.ok) {
+      return '<div class="erro-caixa">' + esc(r.mensagem) + '</div>' +
+        ((r.abas || []).length ? '<div class="sub2">Abas da planilha: ' +
+          esc((r.abas || []).join(' • ')) + '</div>' : '');
+    }
+    var c = r.colunas || {};
+    // Quando o cabeçalho NÃO foi reconhecido, o aviso é alto: o sistema chutou
+    // coluna A e B, e importar sem olhar levaria o rateio inteiro junto.
+    var cabecalho = c.detectado
+      ? '<div class="ok-caixa">Li <b>' + esc(c.rotuloLoja) + '</b> como loja e <b>' +
+        esc(c.rotuloQtd) + '</b> como paletes, na aba <b>' + esc(r.aba) + '</b>.</div>'
+      : '<div class="aviso"><b>Não reconheci o cabeçalho.</b> Li a <b>coluna A</b> como loja e a ' +
+        '<b>coluna B</b> como paletes, na aba <b>' + esc(r.aba) + '</b>. Confira a amostra abaixo ' +
+        'antes de importar.</div>';
+    var amostra = (r.amostra || []).map(function (i) {
+      return '<tr><td>' + esc(i.centro) + '</td><td class="num">' + num(i.paletes, 0) + '</td></tr>';
+    }).join('');
+    return cabecalho +
+      '<div class="ok-caixa"><b>Confira contra o romaneio antes de importar.</b><br>' +
+        '<span style="font-size:19px"><b>' + num(r.quantidade, 0) + ' lojas • ' +
+        num(r.total, 0) + ' paletes</b></span></div>' +
+      (r.truncada ? '<div class="aviso">A planilha tem mais linhas do que o limite de leitura; ' +
+        'só as primeiras foram lidas.</div>' : '') +
+      (r.totalSemCadastro ? '<div class="aviso">' + num(r.totalSemCadastro, 0) +
+        ' loja(s) fora do cadastro, que não entram: ' + esc((r.semCadastro || []).join(' • ')) +
+        '</div>' : '') +
+      (r.totalIgnoradas ? '<div class="sub2">' + num(r.totalIgnoradas, 0) +
+        ' linha(s) sem quantidade legível foram ignoradas.</div>' : '') +
+      (amostra ? '<table class="tabela"><thead><tr><th>Loja</th><th class="num">Paletes</th>' +
+        '</tr></thead><tbody>' + amostra + '</tbody></table>' : '') +
+      (r.quantidade
+        ? '<div style="margin-top:10px"><button class="acao" onclick="palImportarPlanilha(this)">' +
+          '✅ Importar e aplicar ' + num(r.total, 0) + ' paletes</button></div>'
+        : '<div class="erro-caixa">Nenhuma loja casou com o cadastro. Nada a importar.</div>');
+  }
+
+  function palImportarPlanilha(botao) {
+    var link = (el('palLink') || {}).value || '';
+    comVigia(botao, 'Importando…', function (pronto, erro) {
+      google.script.run.withSuccessHandler(function (r) { pronto(); palResposta(r); })
+        .withFailureHandler(erro)
+        .webPaletesImportarPlanilha(TOKEN, link, (el('palAba') || {}).value || '', PAL_COMPETENCIA);
+    });
   }
 
   function palColetar() {
