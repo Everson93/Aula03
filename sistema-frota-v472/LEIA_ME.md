@@ -5807,6 +5807,85 @@ justamente a que o terceiro atende.
 **Precisa rodar "Instalar / atualizar sistema"**: quatro colunas novas na aba
 Paletes Mensal.
 
+## V4.53.0 — documento do fechamento de um mês anterior
+
+Pedido do usuário. O cartão "Documento do fechamento (para a contabilidade)" só
+saía para a competência aberta, e recusava qualquer outra com esta mensagem:
+
+> O documento do fechamento só sai para a competência aberta. A depreciação e a
+> manutenção vêm do Resumo, que tem apenas o período corrente — gerá-lo para
+> 2026-09 produziria um documento com o cabeçalho de um mês e os valores de
+> outro.
+
+A recusa estava certa **para a fonte errada**, não para a pergunta. Existe outra
+fonte, e é melhor que a óbvia.
+
+### A fotografia, não a reconstrução
+
+`congelarResumo_` grava, a cada fechamento, uma aba `Fechado AAAA-MM`: cópia em
+VALORES do Resumo naquele instante, mesmas colunas, protegida. Ela reproduz o
+que foi **assinado**.
+
+Reconstruir dos lançamentos seria o caminho óbvio e está errado: o **seguro** vem
+do CADASTRO, não de lançamento, e o cadastro muda. Já medimos isso na planilha do
+usuário — um veículo tinha R$ 2,00 de seguro quando outubro fechou e tem R$ 1,00
+hoje. Reconstruir emitiria um documento diferente do que a contabilidade recebeu,
+sem avisar ninguém.
+
+### O que o documento ganhou
+
+O rodapé do PDF e o contexto da planilha passam a dizer **de onde vieram os
+números**: "fotografia do fechamento de 2026-09 — exatamente como foram
+assinados naquela data", ou "Resumo corrente, ainda em aberto". Depois de
+impressos, é a única coisa que distingue os dois.
+
+Os **dois** formatos carregam isso. Só o PDF dizer deixaria a planilha — que é a
+que a contabilidade trabalha em cima — indistinguível entre um mês assinado e um
+ainda aberto.
+
+### O que é recusado, e por quê
+
+- **Sem fotografia**: o mês foi fechado por uma versão anterior, ou a aba foi
+  apagada. A recusa aponta a exportação independente daquele período, que o
+  fechamento também cria no Drive.
+- **Fotografia estreita** (gravada por uma versão com menos colunas): as rubricas
+  estão em outras posições, e ler `R_.OFICINA` de onde mora outra coisa daria um
+  documento contábil errado **com cara de certo**. Melhor não emitir. A recusa
+  NÃO sugere reinstalar: reinstalar não reescreve o passado.
+- **Coluna trocada**: o rótulo de TOTAL denuncia. Cabeçalho em branco **não**
+  bloqueia — não dá para afirmar que o layout está errado sem conseguir ler o
+  rótulo, e travar por falta de prova inutilizaria o recurso.
+
+`conferirSchemaResumo_` não serviu aqui porque ele **recalcula** o Resumo quando
+acha a aba estreita, e recalcular uma fotografia assinada é exatamente o que não
+se pode fazer. Por isso existe `conferirSchemaFechado_`, que só lê.
+
+E o período acompanha a competência pedida: `litrosLubrificantePorPlaca_` lê
+LANÇAMENTOS por data, e usar o período corrente num mês anterior somaria litros
+do mês errado na linha de um documento já assinado.
+
+### Duas suítes antigas reprovaram, e uma delas passava por acidente
+
+- `conferir_telas.js` prendia o literal `''` da competência na chamada da tela, e
+  reprovou quando ela passou a mandar o mês escolhido — uma mudança certa. O que
+  aquela regra quer guardar é outra coisa: o e-mail acompanha a planilha e não o
+  PDF. Agora é isso que ela confere.
+- `conferir_pdf_rateio.js` afirmava que competência anterior era recusada. Depois
+  da mudança a prova **continuava passando** — mas porque o duplê daquela suíte
+  não tem planilha, então qualquer leitura de aba estoura antes da regra.
+  Passar por acidente é pior que reprovar. Reescrita para o contrato novo, com
+  o comportamento provado na suíte que monta a aba.
+
+### Equivalente, registrado
+
+`competenciasComDocumentoFechamento_` tem um `m[1] !== aberta` que o `filter` de
+unicidade no fim já cobriria. Tirá-lo não muda o resultado: mutante equivalente,
+e o código fica pelo que documenta.
+
+53 suítes, 2.297 provas. 7 mutantes mortos, 1 equivalente.
+
+**Não precisa** rodar "Instalar / atualizar sistema".
+
 # Pendente
 
 - **IPVA contado duas vezes no Resumo.** O usuário confirmou em 30/10/2026

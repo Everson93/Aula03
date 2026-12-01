@@ -686,7 +686,7 @@ const BLOQUEIO_LOGIN_SEGUNDOS_ = 600;
 const PREFIXO_FALHA_LOGIN_ = 'LOGIN_FAIL_V46_';
 
 /** Blindagem operacional V4: saúde, autorreparo e backups sem abrir o editor. */
-const VERSAO_SISTEMA = '4.52.1';
+const VERSAO_SISTEMA = '4.53.0';
 const PASTA_BACKUPS_SISTEMA_ = 'Backups Sistema Frota';
 const PREFIXO_BACKUP_SISTEMA_ = 'Sistema_Frota_BACKUP_';
 const MAX_BACKUPS_SISTEMA_ = 30;
@@ -10329,19 +10329,25 @@ function tabelaRelatorioPdf_(rel, opcoes) {
 function dadosFechamento_(mesRef) {
   const aberta = normalizarMesReferencia_(param_('MES_REFERENCIA'));
   const alvo = normalizarMesReferencia_(mesRef || aberta);
-  if (alvo !== aberta) {
-    throw new Error('O documento do fechamento só sai para a competência aberta (' + aberta +
-      '). A depreciação e a manutenção vêm do Resumo, que tem apenas o período ' +
-      'corrente — gerá-lo para ' + alvo + ' produziria um documento com o cabeçalho de ' +
-      'um mês e os valores de outro.');
-  }
-  const op = relatorioOperacionalVeiculos_(null, null, null);
+  // V4.53: competencia anterior passou a sair, da FOTOGRAFIA do fechamento.
+  // Antes era recusada porque o Resumo so tem o periodo corrente — a recusa
+  // estava certa para a fonte errada, nao para a pergunta.
+  const op = relatorioOperacionalVeiculos_(null, null, null, alvo);
+  const fechado = alvo !== aberta;
   const iTotal = op.colunas.length - 2;      // a ultima coluna e o Setor
   const iDep = op.colunas.length - 6;
   return {
     competencia: alvo,
     periodo: periodoDoMes_(alvo),
     op: op,
+    fechado: fechado,
+    // O documento tem de dizer de ONDE vieram os numeros. Um PDF de um mes
+    // fechado e um do mes corrente sao documentos diferentes, e so o rodape
+    // distingue os dois depois de impressos.
+    fonte: fechado
+      ? 'Valores da fotografia do fechamento de ' + alvo + ' — exatamente como foram ' +
+        'assinados naquela data.'
+      : 'Valores do Resumo corrente, ainda em aberto.',
     total: Number(op.totais[iTotal]) || 0,
     totalDep: Number(op.totais[iDep]) || 0,
     veiculos: op.linhas.length,
@@ -10374,8 +10380,8 @@ function htmlFechamentoPdf_(mesRef) {
     '<p class="sub" style="margin:0 0 8px">' + escHtml_(SUB_FECHAMENTO_) + '</p>' +
     tabelaRelatorioPdf_(d.op, { compacta: true }) +
 
-    rodapePdf_('Cada veículo é vinculado ao setor pelo centro de custo do cadastro. ' +
-      escHtml_(NOTA_IPVA_FECHAMENTO_)) +
+    rodapePdf_(escHtml_(d.fonte) + ' Cada veículo é vinculado ao setor pelo centro de ' +
+      'custo do cadastro. ' + escHtml_(NOTA_IPVA_FECHAMENTO_)) +
     '</body></html>';
 }
 
@@ -10556,6 +10562,7 @@ function contextoDoFechamento_(d) {
     '  •  período de ' + formatarData_(d.periodo.inicio) + ' a ' + formatarData_(d.periodo.fim) +
     '  •  gerado em ' + Utilities.formatDate(new Date(), timezone_(), 'dd/MM/yyyy HH:mm') +
     ' por ' + emailContextoAtual_() +
+    '  •  ' + d.fonte +
     '  •  ' + SUB_FECHAMENTO_ + ' ' + NOTA_IPVA_FECHAMENTO_;
 }
 
@@ -10799,6 +10806,14 @@ function gerarPdfFechamento_(mesRef) {
   const arquivo = pastaDeRelatorios_().createFile(pdf);
   registrarLog_('PDF do fechamento', alvo + ' • ' + arquivo.getName());
   return arquivo;
+}
+
+function webCompetenciasFechamento(token) {
+  exigirPerfilToken_(token, PERFIS_ACESSO);
+  return {
+    aberta: normalizarMesReferencia_(param_('MES_REFERENCIA')),
+    competencias: competenciasComDocumentoFechamento_(),
+  };
 }
 
 function webFechamentoPdf(token, mesRef) {
@@ -11384,6 +11399,73 @@ function conferirSchemaResumo_(sheet) {
   SCHEMA_RESUMO_OK_ = true;
 }
 
+/** O nome da aba-fotografia de uma competencia fechada. */
+function nomeAbaFechada_(mesRef) { return 'Fechado ' + mesRef; }
+
+/**
+ * Confere o schema da FOTOGRAFIA do fechamento, sem mexer nela.
+ *
+ * conferirSchemaResumo_ nao serve aqui: ele RECALCULA o Resumo quando acha a
+ * aba estreita, e recalcular uma fotografia assinada e justamente o que nao se
+ * pode fazer.
+ *
+ * A recusa e proposital. Uma aba gravada por uma versao com menos colunas tem
+ * as rubricas em posicoes diferentes, e ler R_.OFICINA de onde mora outra coisa
+ * produz um documento contabil com numeros errados e cara de certo. Melhor nao
+ * emitir.
+ */
+function conferirSchemaFechado_(sheet, mesRef) {
+  const largura = Math.max(sheet.getLastColumn(), 1);
+  if (largura < TOTAL_COL_RESUMO) {
+    throw new Error('A fotografia de ' + mesRef + ' foi gravada por uma versão anterior (' +
+      largura + ' colunas; esperado ' + TOTAL_COL_RESUMO + '). As rubricas estão em outras ' +
+      'posições, e emitir assim daria um documento com números errados e cara de certo. ' +
+      'Use a exportação independente daquele período, na pasta de exportações do Drive.');
+  }
+  const rotulo = String(
+    sheet.getRange(2, 1, 1, largura).getDisplayValues()[0][R_.TOTAL] || '').trim();
+  if (rotulo && rotulo !== RESUMO_COLUNAS[R_.TOTAL]) {
+    throw new Error('A fotografia de ' + mesRef + ' tem a coluna ' +
+      letraColuna_(R_.TOTAL + 1) + ' escrita como "' + rotulo + '", onde deveria dizer "' +
+      RESUMO_COLUNAS[R_.TOTAL] + '". O layout não confere e os valores sairiam trocados.');
+  }
+}
+
+/**
+ * O Resumo de uma competencia: o vivo, ou a fotografia do fechamento.
+ *
+ * Para a competencia ABERTA, o Resumo corrente. Para uma anterior, a aba
+ * "Fechado AAAA-MM" que congelarResumo_ grava no fechamento — copia em VALORES,
+ * mesmas colunas, protegida.
+ *
+ * Reconstruir dos lancamentos seria o caminho obvio e esta errado: o seguro vem
+ * do CADASTRO, nao de lancamento, e o cadastro muda. Ja medimos isso na planilha
+ * do usuario — um veiculo tinha R$ 2,00 de seguro quando outubro fechou e tem
+ * R$ 1,00 hoje. Reconstruir emitiria um documento diferente do que foi assinado,
+ * sem avisar. A fotografia reproduz o que foi assinado, que e o que a
+ * contabilidade precisa.
+ */
+function lerResumoDaCompetencia_(mesRef) {
+  const aberta = normalizarMesReferencia_(param_('MES_REFERENCIA'));
+  const alvo = normalizarMesReferencia_(mesRef || aberta);
+  if (alvo === aberta) return { competencia: alvo, origem: 'corrente', linhas: lerResumo_() };
+  if (alvo > aberta) {
+    throw new Error('A competência ' + alvo + ' é futura. A aberta é ' + aberta + '.');
+  }
+  const sheet = ss_().getSheetByName(nomeAbaFechada_(alvo));
+  if (!sheet) {
+    throw new Error('Não existe a fotografia do fechamento de ' + alvo + ' (aba "' +
+      nomeAbaFechada_(alvo) + '"). Ela é criada quando o período é fechado. Se ' + alvo +
+      ' foi fechado por uma versão antiga, use a exportação independente daquele período, ' +
+      'na pasta de exportações do Drive.');
+  }
+  conferirSchemaFechado_(sheet, alvo);
+  if (sheet.getLastRow() < 4) return { competencia: alvo, origem: 'fechado', linhas: [] };
+  const linhas = sheet.getRange(4, 1, sheet.getLastRow() - 3, TOTAL_COL_RESUMO).getValues()
+    .filter(function (linha) { return linha[R_.PLACA]; });
+  return { competencia: alvo, origem: 'fechado', linhas: linhas };
+}
+
 function lerResumo_() {
   exigirExecucaoLeitura_();
   garantirResumoAtualizado_();
@@ -11898,8 +11980,8 @@ function relatorioPorTipo_(tipo, centro, categoria, placa, termo, periodo) {
   }
 }
 
-function filtrarResumo_(centro, categoria, placa) {
-  return lerResumo_().filter(function (l) {
+function filtrarResumo_(centro, categoria, placa, linhasBase) {
+  return (linhasBase || lerResumo_()).filter(function (l) {
     if (centro && String(l[R_.CENTRO]) !== centro) return false;
     if (categoria && !categoriaCasa_(l[R_.CATEGORIA], categoria)) return false;
     if (placa && normalizaPlaca_(l[R_.PLACA]) !== placa) return false;
@@ -12110,10 +12192,14 @@ const R_TOTAL_OPERACIONAL_ = R_COMPOEM_TOTAL_.filter(function (n) { return n !==
  * - a MULTA entra no TOTAL. No modelo a coluna aparecia e a formula nao a
  *   somava; decisao do usuario em 30/10/2026.
  */
-function relatorioOperacionalVeiculos_(centro, categoria, placa) {
-  const periodo = periodoAtual_();
+function relatorioOperacionalVeiculos_(centro, categoria, placa, mesRef) {
+  const fonte = lerResumoDaCompetencia_(mesRef);
+  // O periodo acompanha a competencia pedida: litrosLubrificantePorPlaca_ le
+  // LANCAMENTOS por data, e usar o periodo corrente num mes anterior somaria
+  // litros do mes errado na linha de um documento ja assinado.
+  const periodo = periodoDoMes_(fonte.competencia);
   const litrosLub = litrosLubrificantePorPlaca_(periodo);
-  const linhas = filtrarResumo_(centro, categoria, placa).map(function (l) {
+  const linhas = filtrarResumo_(centro, categoria, placa, fonte.linhas).map(function (l) {
     const total = somarColunasDoResumo_(l, R_TOTAL_OPERACIONAL_);
     const km = Number(l[R_.KM]) || 0;
     return [
@@ -14912,6 +14998,22 @@ function webRateio(token, mesRef) {
 }
 
 /** Competencias que o usuario pode escolher: as fechadas, as com rateio e a corrente. */
+/**
+ * As competencias para as quais o documento do fechamento SAI.
+ *
+ * A aberta, mais as que tem fotografia gravada. Oferecer na tela um mes sem
+ * fotografia so para ele falhar no clique e desperdicar o tempo de quem pediu.
+ */
+function competenciasComDocumentoFechamento_() {
+  const aberta = normalizarMesReferencia_(param_('MES_REFERENCIA'));
+  const saida = [aberta];
+  ss_().getSheets().forEach(function (f) {
+    const m = /^Fechado (\d{4}-\d{2})$/.exec(f.getName());
+    if (m && m[1] !== aberta) saida.push(m[1]);
+  });
+  return saida.filter(function (m, i, a) { return a.indexOf(m) === i; }).sort().reverse();
+}
+
 function competenciasDisponiveis_() {
   const vistos = {};
   const corrente = normalizarMesReferencia_(param_('MES_REFERENCIA'));

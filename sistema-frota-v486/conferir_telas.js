@@ -229,10 +229,18 @@ ok('e o PDF manda o mesmo e-mail',
 ok('o servidor valida o e-mail do PDF ANTES de montar o arquivo',
   /function webRelatorioPdf[\s\S]{0,400}listaDeEmails_\(emails[\s\S]{0,200}gerarPdfRelatorio_/.test(gs),
   'montar e depois recusar o destinatário gasta cota e deixa PDF órfão no Drive');
+// A regra prendia o literal `''` da competência, e por isso reprovou quando a
+// tela passou a mandar o mês escolhido — uma mudança CERTA. O que ela quer
+// guardar é outra coisa: o e-mail acompanha a planilha e não o PDF. Agora é
+// isso que ela confere, e a competência pode mudar sem acordá-la.
 ok('o fechamento manda só na planilha, não no PDF',
-  /webFechamentoXlsx\(TOKEN, '', el\('fechEmail'\)/.test(app) &&
-  /webFechamentoPdf\(TOKEN, ''\);/.test(app),
+  /webFechamentoXlsx\(TOKEN, [A-Za-z0-9_']+, el\('fechEmail'\)/.test(app) &&
+  /webFechamentoPdf\(TOKEN, [A-Za-z0-9_']+\);/.test(app) &&
+  !/webFechamentoPdf\([^)]*fechEmail/.test(app),
   'o PDF é para arquivar; mandar os dois pelo mesmo campo seria surpresa');
+ok('e os dois recebem a MESMA competência escolhida na tela',
+  /var mes = el\('fechMes'\)[\s\S]{0,400}webFechamentoXlsx\(TOKEN, mes,[\s\S]{0,200}webFechamentoPdf\(TOKEN, mes\)/.test(app),
+  'um documento de novembro e outro de dezembro saindo do mesmo cartão seria pior que não ter o campo');
 ok('o servidor valida o e-mail ANTES de montar a planilha', (function () {
   const f = (gs.match(/function webFechamentoXlsx[\s\S]*?\n\}/) || [''])[0];
   return f.indexOf('listaDeEmails_') !== -1 &&

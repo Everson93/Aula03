@@ -190,7 +190,10 @@ vm.runInContext(fs.readFileSync('Codigo.gs', 'utf8') + `
     listaDeEmails_, enviarArquivoPorEmail_,
     escreverRelatorioNaAba_, formatoPlanilha_, contextoDoFechamento_, htmlFechamentoPdf_,
     largurasDoCatalogo_,
-    tipoEhNumerico_, col_, R_, TOTAL_COL_RESUMO, PASTA_RELATORIOS });
+    tipoEhNumerico_, col_, R_, TOTAL_COL_RESUMO, PASTA_RELATORIOS,
+    lerResumoDaCompetencia_, conferirSchemaFechado_, nomeAbaFechada_,
+    competenciasComDocumentoFechamento_, webCompetenciasFechamento,
+    relatorioOperacionalVeiculos_, RESUMO_COLUNAS });
   exigirExecucaoLeitura_ = function () {};
   exigirExecucaoMutacao_ = function () {};
   autorizarContextoWeb_ = function () {};
@@ -208,6 +211,16 @@ vm.runInContext(fs.readFileSync('Codigo.gs', 'utf8') + `
   emailContextoAtual_ = function () { return 'fulano@giassi.com.br'; };
   lerLancamentos_ = function () { return []; };
   lerResumo_ = function () { return __resumo || []; };
+  exigirPerfilToken_ = function () {};
+  litrosLubrificantePorPlaca_ = function () { return {}; };
+  letraCombustivelVeiculo_ = function () { return ''; };
+  // A planilha falsa: so as abas "Fechado AAAA-MM" interessam aqui.
+  ss_ = function () { return {
+    getSheetByName: function (n) { return __abas()[n] || null; },
+    getSheets: function () {
+      return Object.keys(__abas()).map(function (n) { return __abas()[n]; });
+    },
+  }; };
   dadosVeiculosExecucao_ = function () { return []; };
   pastaDeRelatorios_ = function () {
     return { createFile: function (blob) {
@@ -376,14 +389,23 @@ ok('e a temporária vai para a lixeira mesmo assim',
   diario.lixeira.join(','));
 
 console.log('\n8. Os dois formatos leem a mesma regra de competência');
+// Até a V4.52 os dois RECUSAVAM competência anterior, e a prova guardava isso.
+// Na V4.53 os dois PASSARAM A EMITIR, da fotografia. O que a prova guarda
+// continua sendo o mesmo: os dois formatos decidem igual. Um emitindo e o
+// outro recusando seria pior que ambos recusando.
+let ABAS_FALSAS = {};
+ctx.__abas = function () { return ABAS_FALSAS; };
 function recusa(fn) {
   try { fn(); return null; } catch (e) { return e.message; }
 }
 diario.criadas.length = 0;
-const msgXlsx = recusa(function () { ctx.gerarXlsxFechamento_('2026-09'); });
-const msgPdf = recusa(function () { ctx.htmlFechamentoPdf_('2026-09'); });
-ok('a planilha recusa competência fechada', !!msgXlsx && /competência aberta/.test(msgXlsx), String(msgXlsx));
-ok('o PDF recusa com a mesma mensagem', msgPdf === msgXlsx, String(msgPdf) + ' ≠ ' + String(msgXlsx));
+ABAS_FALSAS = {};
+const semFotoXlsx = recusa(function () { ctx.gerarXlsxFechamento_('2026-09'); });
+const semFotoPdf = recusa(function () { ctx.htmlFechamentoPdf_('2026-09'); });
+ok('sem fotografia, a planilha recusa',
+  !!semFotoXlsx && /Não existe a fotografia/.test(semFotoXlsx), String(semFotoXlsx));
+ok('e o PDF recusa com a MESMA mensagem', semFotoPdf === semFotoXlsx,
+  String(semFotoPdf) + ' ≠ ' + String(semFotoXlsx));
 ok('a recusa vem ANTES de criar a planilha temporária',
   diario.criadas.length === 0, String(diario.criadas.length) + ' criada(s)');
 
@@ -505,6 +527,155 @@ ok('1200 veículos cabem: a aba cresce antes de escrever', !erroGrande,
   erroGrande ? erroGrande.message : '');
 ok('e o total continua na última linha de dados + 1',
   diario.criadas[0].getSheets()[0].valor(4 + 1200 + 1, 1) === 'TOTAL');
+
+console.log('\nDocumento de competência ANTERIOR');
+// Antes, o documento só saía para a competência aberta, e a recusa dizia o
+// motivo certo: a depreciação e a manutenção vêm do Resumo, que tem só o
+// período corrente. A recusa estava certa para a FONTE errada.
+//
+// A fonte certa de um mês fechado é a aba "Fechado AAAA-MM" — cópia em valores
+// do Resumo no instante do fechamento, protegida. Ela reproduz o que foi
+// ASSINADO. Reconstruir dos lançamentos seria o caminho óbvio e erraria: o
+// seguro vem do cadastro, não de lançamento, e o cadastro muda depois do
+// fechamento — já medimos isso na planilha do usuário.
+function abaFechada(nome, linhas, opcoes) {
+  const o = opcoes || {};
+  const largura = o.largura || ctx.TOTAL_COL_RESUMO;
+  const rotulo = o.rotuloTotal === undefined ? ctx.RESUMO_COLUNAS[ctx.R_.TOTAL] : o.rotuloTotal;
+  return {
+    getName: function () { return nome; },
+    getLastRow: function () { return linhas.length + 3; },
+    getLastColumn: function () { return largura; },
+    getRange: function (linha, col, nL, nC) {
+      return {
+        getValues: function () {
+          const saida = [];
+          for (let i = 0; i < (nL || 1); i++) {
+            const l = linhas[linha - 4 + i] || new Array(largura).fill('');
+            saida.push(l.slice(col - 1, col - 1 + (nC || 1)));
+          }
+          return saida;
+        },
+        getDisplayValues: function () {
+          const cab = new Array(largura).fill('');
+          cab[ctx.R_.TOTAL] = rotulo;
+          return [cab.slice(col - 1, col - 1 + (nC || 1))];
+        },
+      };
+    },
+  };
+}
+
+(function () {
+  const outubro = [veic('AAA 0001', 'Truck', 'Truck Normal', 'Loja 01', 1000, 200, 0, {})];
+  ABAS_FALSAS = { 'Fechado 2026-09': abaFechada('Fechado 2026-09', outubro) };
+
+  // A competência ABERTA continua vindo do Resumo vivo.
+  const corrente = ctx.lerResumoDaCompetencia_('2026-10');
+  ok('a competência aberta vem do Resumo corrente', corrente.origem === 'corrente',
+    corrente.origem);
+  ok('e sem mesRef também', ctx.lerResumoDaCompetencia_('').origem === 'corrente');
+
+  const anterior = ctx.lerResumoDaCompetencia_('2026-09');
+  ok('a anterior vem da fotografia', anterior.origem === 'fechado', anterior.origem);
+  ok('e traz as linhas dela', anterior.linhas.length === 1 &&
+    anterior.linhas[0][ctx.R_.PLACA] === 'AAA 0001', JSON.stringify(anterior.linhas.length));
+
+  // Sem fotografia: recusa, e diz onde procurar.
+  let erro = '';
+  try { ctx.lerResumoDaCompetencia_('2026-08'); } catch (e) { erro = e.message; }
+  ok('mês sem fotografia é recusado', /Não existe a fotografia/.test(erro), erro);
+  ok('e a recusa indica a exportação independente', /exportação independente/.test(erro), erro);
+
+  erro = '';
+  try { ctx.lerResumoDaCompetencia_('2026-12'); } catch (e) { erro = e.message; }
+  ok('competência futura é recusada', /é futura/.test(erro), erro);
+
+  // Fotografia de uma versão com MENOS colunas: as rubricas estão em outras
+  // posições, e ler dali daria um documento contábil errado com cara de certo.
+  ABAS_FALSAS = { 'Fechado 2026-09': abaFechada('Fechado 2026-09', outubro,
+    { largura: ctx.TOTAL_COL_RESUMO - 3 }) };
+  erro = '';
+  try { ctx.lerResumoDaCompetencia_('2026-09'); } catch (e) { erro = e.message; }
+  ok('fotografia estreita é recusada em vez de lida torto',
+    /versão anterior/.test(erro) && /colunas/.test(erro), erro);
+  ok('e a recusa NÃO sugere reinstalar (reinstalar não reescreve o passado)',
+    !/Instalar \/ atualizar/.test(erro), erro);
+
+  // Mesma largura, coluna trocada: o rótulo denuncia.
+  ABAS_FALSAS = { 'Fechado 2026-09': abaFechada('Fechado 2026-09', outubro,
+    { rotuloTotal: 'KM Rodado' }) };
+  erro = '';
+  try { ctx.lerResumoDaCompetencia_('2026-09'); } catch (e) { erro = e.message; }
+  ok('fotografia com coluna trocada é recusada', /não confere/.test(erro), erro);
+
+  // Cabeçalho em branco não bloqueia: não dá para afirmar que está errado sem
+  // conseguir ler o rótulo, e travar por falta de prova inutilizaria o recurso.
+  ABAS_FALSAS = { 'Fechado 2026-09': abaFechada('Fechado 2026-09', outubro,
+    { rotuloTotal: '' }) };
+  // Exceção que escapa tem de virar FALHA, não derrubar a suíte: arquivo que
+  // cai produz zero linhas de FALHA e passa por aprovação para quem conta
+  // linhas em vez de ler o código de saída.
+  let branco = '';
+  try { branco = ctx.lerResumoDaCompetencia_('2026-09').origem; }
+  catch (e) { branco = 'EXPLODIU: ' + e.message; }
+  ok('cabeçalho em branco NÃO bloqueia', branco === 'fechado',
+    branco + ' — não dá para afirmar que o layout está errado sem conseguir ler o rótulo');
+})();
+
+console.log('\nO documento diz de onde vieram os números');
+(function () {
+  const linhas = [veic('AAA 0001', 'Truck', 'Truck Normal', 'Loja 01', 1000, 200, 0, {})];
+  ABAS_FALSAS = { 'Fechado 2026-09': abaFechada('Fechado 2026-09', linhas) };
+
+  const dAnterior = ctx.dadosFechamento_('2026-09');
+  ok('monta o documento do mês anterior', dAnterior.competencia === '2026-09' &&
+    dAnterior.veiculos === 1, JSON.stringify(dAnterior.competencia));
+  ok('e marca que é fechado', dAnterior.fechado === true);
+  ok('a origem é dita por extenso', /fotografia do fechamento de 2026-09/.test(dAnterior.fonte),
+    dAnterior.fonte);
+  ok('e diz que é o que foi assinado', /assinados/.test(dAnterior.fonte), dAnterior.fonte);
+
+  const dAberta = ctx.dadosFechamento_('2026-10');
+  ok('a aberta diz que ainda está em aberto', dAberta.fechado === false &&
+    /ainda em aberto/.test(dAberta.fonte), dAberta.fonte);
+
+  // Os DOIS formatos têm de carregar a origem. Só o PDF dizer de onde veio
+  // deixaria a planilha — que é a que a contabilidade trabalha em cima —
+  // indistinguível entre um mês assinado e um mês ainda aberto.
+  ok('o PDF carrega a origem no rodapé',
+    ctx.htmlFechamentoPdf_('2026-09').indexOf('fotografia do fechamento de 2026-09') !== -1);
+  ok('e a planilha carrega no contexto',
+    ctx.contextoDoFechamento_(dAnterior).indexOf('fotografia do fechamento de 2026-09') !== -1,
+    ctx.contextoDoFechamento_(dAnterior));
+
+  // A lista que a tela oferece: só o que realmente sai.
+  ABAS_FALSAS = { 'Fechado 2026-09': abaFechada('Fechado 2026-09', linhas),
+                  'Fechado 2026-08': abaFechada('Fechado 2026-08', linhas) };
+  const lista = ctx.competenciasComDocumentoFechamento_();
+  ok('a lista traz a aberta e as fechadas, da mais nova para a mais velha',
+    lista.join(',') === '2026-10,2026-09,2026-08', lista.join(','));
+  ok('e não repete a aberta', lista.filter(function (m) { return m === '2026-10'; }).length === 1);
+  ABAS_FALSAS = {};
+  ok('sem fotografia nenhuma, sobra só a aberta',
+    ctx.competenciasComDocumentoFechamento_().join(',') === '2026-10');
+})();
+
+console.log('\nRegras estáticas do documento de mês anterior');
+(function () {
+  const fonte = fs.readFileSync('Codigo.gs', 'utf8');
+  ok('a fotografia NÃO é recalculada ao ser lida',
+    !/function conferirSchemaFechado_[\s\S]{0,700}atualizarResumoSeguro_/.test(fonte),
+    'recalcular uma fotografia assinada é exatamente o que não se pode fazer');
+  ok('o documento do mês anterior não se reconstrói dos lançamentos',
+    !/function dadosFechamento_[\s\S]{0,500}linhasLancamentosPeriodo_/.test(fonte),
+    'o seguro vem do cadastro e muda depois do fechamento: reconstruir divergiria do assinado');
+  ok('o período acompanha a competência pedida',
+    /function relatorioOperacionalVeiculos_\(centro, categoria, placa, mesRef\)[\s\S]{0,600}periodoDoMes_\(fonte\.competencia\)/.test(fonte),
+    'usar o período corrente num mês anterior somaria litros do mês errado');
+  ok('o nome da aba-fotografia tem dono único',
+    (fonte.match(/function nomeAbaFechada_/g) || []).length === 1);
+})();
 
 console.log(falhas ? '\n' + falhas + ' FALHA(S) de ' + provas : '\nTUDO OK: ' + provas + ' provas');
 process.exit(falhas ? 1 : 0);

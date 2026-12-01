@@ -4435,7 +4435,11 @@
           '<p class="sub" style="margin:6px 0 10px">Um documento só: a depreciação veículo a ' +
             'veículo e a manutenção veículo a veículo da competência, as duas por loja. ' +
             'Sai na pasta "Relatórios Frota" do Drive.</p>' +
-          '<div class="linha"><div style="max-width:420px">' +
+          '<div class="linha"><div style="max-width:260px">' +
+            '<label for="fechMes">Competência</label>' +
+            '<select id="fechMes"><option value="">' + esc(p.mes) + ' (aberta)</option></select>' +
+            '<div class="sub2" id="fechMesNota">Mês anterior sai da fotografia do fechamento.</div>' +
+          '</div><div style="max-width:420px">' +
             '<label for="fechEmail">Enviar por e-mail (opcional)</label>' +
             '<input type="text" id="fechEmail" placeholder="contabilidade@giassi.com.br" ' +
               'autocomplete="off">' +
@@ -4451,6 +4455,10 @@
           '<div style="margin-top:12px"><button class="acao perigo" onclick="rodarFechamento(this)"'+(depOk?'':' disabled title="'+(!depLiberada?'Fechamento liberado somente em '+esc(dep.dataLancamento||'dia 25'):'Regularize a depreciação mensal')+'"')+'>' +
             '🔒 Fechar período</button></div>' +
           '<div id="saidaFechamento" style="margin-top:10px"></div></div>';
+      // Depois de a tela existir: o <select> precisa estar no DOM para ser
+      // preenchido, e a lista é uma segunda ida ao servidor de propósito —
+      // ela varre as abas, e a prévia do fechamento não deve esperar por isso.
+      carregarCompetenciasFechamento();
     }).withFailureHandler(falha).webPreviaFechamento(TOKEN);
   }
 
@@ -4461,8 +4469,10 @@
    * Um handler para os dois formatos, de propósito: duplicá-lo era a maneira
    * curta de um deles ficar para trás quando a tela mudasse.
    *
-   * Só sai para a competência aberta — os dois números vêm do Resumo, que tem
-   * apenas o período corrente. O servidor recusa qualquer outra e explica.
+   * V4.53: sai também para competência ANTERIOR. A aberta vem do Resumo
+   * corrente; a anterior, da fotografia "Fechado AAAA-MM" gravada no
+   * fechamento — o que foi assinado, e não uma reconstrução que poderia
+   * divergir dele. O rodapé do documento diz de qual das duas veio.
    */
   function gerarFechamentoArquivo(botao, formato) {
     var planilha = formato === 'xlsx';
@@ -4481,9 +4491,34 @@
       });
       // O e-mail só acompanha a planilha: o PDF é para arquivar e imprimir,
       // e mandar os dois anexos pelo mesmo campo seria surpresa.
-      if (planilha) chamada.webFechamentoXlsx(TOKEN, '', el('fechEmail') ? el('fechEmail').value : '');
-      else chamada.webFechamentoPdf(TOKEN, '');
+      var mes = el('fechMes') ? el('fechMes').value : '';
+      if (planilha) chamada.webFechamentoXlsx(TOKEN, mes, el('fechEmail') ? el('fechEmail').value : '');
+      else chamada.webFechamentoPdf(TOKEN, mes);
     });
+  }
+
+  /**
+   * Preenche a lista de competências do documento do fechamento.
+   *
+   * Só entram as que têm fotografia gravada: oferecer um mês que vai falhar no
+   * clique gasta o tempo de quem pediu e não ensina nada.
+   */
+  function carregarCompetenciasFechamento() {
+    google.script.run.withSuccessHandler(function (d) {
+      var alvo = el('fechMes');
+      if (!alvo || !d || !d.competencias) return;
+      alvo.innerHTML = (d.competencias || []).map(function (m) {
+        return '<option value="' + (m === d.aberta ? '' : esc(m)) + '">' + esc(m) +
+          (m === d.aberta ? ' (aberta)' : '') + '</option>';
+      }).join('');
+      var nota = el('fechMesNota');
+      if (nota) {
+        nota.textContent = (d.competencias || []).length > 1
+          ? 'Mês anterior sai da fotografia do fechamento, como foi assinado.'
+          : 'Ainda não há mês fechado com fotografia; só a competência aberta.';
+      }
+    }).withFailureHandler(function () { /* a lista é conveniência: a tela funciona sem ela */ })
+      .webCompetenciasFechamento(TOKEN);
   }
 
   function rodarValidacao() {

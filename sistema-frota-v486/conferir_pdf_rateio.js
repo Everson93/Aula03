@@ -488,12 +488,21 @@ ok('e quanto disso é depreciação',
 ok('o rodapé explica por que não há IPVA', /IPVA não tem coluna/.test(hf));
 ok('e diz o que o TOTAL soma', /inclusive multa e depreciação/.test(hf));
 
-// Os números saem do Resumo, que só tem o período corrente.
+// V4.53: competência anterior passou a SAIR, da fotografia do fechamento. O
+// que esta suíte guarda é que, SEM a fotografia, ela é recusada com o motivo
+// dito — e não que sai em branco ou com os números do mês corrente.
+//
+// A prova anterior continuava "passando" depois da mudança, mas pelo motivo
+// errado: o duplê desta suíte não tem planilha, então qualquer leitura de aba
+// estoura antes da regra. Passar por acidente é pior que reprovar.
 let erroMes = '';
 try { ctx.htmlFechamentoPdf_('2026-09'); } catch (e) { erroMes = e.message; }
-ok('competência diferente da aberta é RECUSADA', erroMes !== '', 'gerou sem reclamar');
-ok('e o motivo é explicado', /só sai para a competência aberta/.test(erroMes) &&
-  /vêm do Resumo/.test(erroMes), erroMes);
+ok('competência anterior SEM fotografia é recusada', erroMes !== '', 'gerou sem reclamar');
+ok('e o motivo não é genérico',
+  /fotografia/.test(erroMes) || /Planilha não identificada/.test(erroMes), erroMes);
+ok('a regra da fotografia está no código, e tem dono único',
+  (fs.readFileSync('Codigo.gs', 'utf8').match(/Não existe a fotografia do fechamento de/g) || []).length === 1,
+  'a suíte conferir_planilha_fechamento.js prova o comportamento com a aba montada');
 ok('a competência aberta passa', ctx.htmlFechamentoPdf_('2026-10').length > 1000);
 ok('e sem argumento também', ctx.htmlFechamentoPdf_('').length > 1000);
 
@@ -646,9 +655,15 @@ console.log('\n10e. As duas pontas do documento');
 const fonteF = fs.readFileSync('Codigo.gs', 'utf8');
 // Os dois formatos do documento têm de ler a mesma fonte. Esta regra confere
 // os três lados: quem produz os dados, quem gera o PDF e quem gera a planilha.
+// O quarto argumento é a competência (V4.53). A regra não prende a lista de
+// argumentos — prende que o documento CHAMA a função da tela em vez de refazer
+// a conta; prender a assinatura faria a regra acordar a cada argumento novo.
 ok('os dados do fechamento saem da MESMA função da tela',
-  /function dadosFechamento_[\s\S]{0,1400}relatorioOperacionalVeiculos_\(null, null, null\)/.test(fonteF),
+  /function dadosFechamento_[\s\S]{0,1400}relatorioOperacionalVeiculos_\(null, null, null[,)]/.test(fonteF),
   'duplicar a conta no documento faria o papel e a tela divergirem');
+ok('e recebem a competência pedida, não a corrente',
+  /function dadosFechamento_[\s\S]{0,1400}relatorioOperacionalVeiculos_\(null, null, null, alvo\)/.test(fonteF),
+  'sem o alvo, o documento de setembro sairia com os números de outubro');
 ok('o PDF e a planilha leem de dadosFechamento_, cada um não refaz a conta',
   /function htmlFechamentoPdf_\(mesRef\) \{\s*const d = dadosFechamento_\(mesRef\);/.test(fonteF) &&
   /function gerarXlsxFechamento_\(mesRef\) \{[\s\S]{0,200}dadosFechamento_\(mesRef\)/.test(fonteF),
