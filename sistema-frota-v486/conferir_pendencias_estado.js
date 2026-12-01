@@ -98,6 +98,8 @@ vm.runInContext(fs.readFileSync('Codigo.gs', 'utf8') + `
     chavePendencia_, casarAnteriores_, resolvidoSobrevive_, escreverConferencia_,
     webAtualizarPendencia, contarPendenciasConferencia_, specDaPendencia_, ABAS,
     estadoConferencia_, resumirExcecoes_, chaveEstavelPendencia_,
+    statusInicialPendencia_, ehProblemaInformativo_, PROBLEMAS_INFORMATIVOS_,
+    STATUS_INFORMATIVO_,
   });
   exigirExecucaoMutacao_ = function () {};
   autorizarContextoWeb_ = function () { return { perfil: 'ADMIN' }; };
@@ -306,6 +308,92 @@ ok('EM ANÁLISE continua aceito', rr.ok === true && PEND[0][4] === 'EM ANÁLISE'
 ok('a regra é a mesma de resolvidoSobrevive_',
   ctx.resolvidoSobrevive_('Oficina sem detalhe da peça/serviço') === true &&
   ctx.resolvidoSobrevive_('Sem nenhum custo no período') === true);
+
+console.log('\nLançamento de período FUTURO não tranca o fechamento');
+// Defeito que o usuário reportou: ele lançou uma despesa com data de dezembro
+// e o fechamento de novembro travou. Um lançamento fora do período que está
+// sendo fechado não entra no Resumo dele e não pode torná-lo errado — travar
+// por causa disso é travar novembro por causa de dezembro, e o operador não
+// tem o que corrigir, porque não há nada errado.
+//
+// O aviso continua: ele nasceu para pegar quem digitou 2027 no lugar de 2026.
+// Mas como ponto de atenção, não como tranca.
+(function () {
+  const FUTURO = ['Lançamentos', 'QIT 0047', 'Lançamento em período futuro',
+    'linha 1595 • 30/12/2026'];
+  const REAL = ['Lançamentos', 'ABC 1234', 'Lançamento sem centro de custo', 'linha 10'];
+
+  ok('o status inicial de um problema informativo é INFORMATIVO',
+    ctx.statusInicialPendencia_('Lançamento em período futuro') === ctx.STATUS_INFORMATIVO_);
+  ok('e o da leitura de KM futura também',
+    ctx.statusInicialPendencia_('Leitura de KM em período futuro') === ctx.STATUS_INFORMATIVO_);
+  ok('um problema de verdade continua nascendo PENDENTE',
+    ctx.statusInicialPendencia_('Lançamento sem centro de custo') === 'PENDENTE');
+  ok('nome desconhecido nasce PENDENTE, não informativo',
+    ctx.statusInicialPendencia_('qualquer coisa nova') === 'PENDENTE',
+    'o padrão seguro é BLOQUEAR: um problema que ninguém classificou pode ser grave');
+
+  PEND.length = 0;
+  ctx.escreverConferencia_([FUTURO, REAL]);
+  const linhaFuturo = PEND.filter(function (l) { return /futuro/.test(l[2]); })[0];
+  const linhaReal = PEND.filter(function (l) { return /centro de custo/.test(l[2]); })[0];
+  ok('a linha de período futuro é gravada como INFORMATIVO',
+    linhaFuturo && String(linhaFuturo[4]) === ctx.STATUS_INFORMATIVO_, JSON.stringify(linhaFuturo));
+  ok('e a de verdade como PENDENTE',
+    linhaReal && String(linhaReal[4]) === 'PENDENTE', JSON.stringify(linhaReal));
+
+  const estado = ctx.estadoConferencia_();
+  ok('o fechamento conta só a de verdade', estado.pendentes === 1,
+    estado.pendentes + ' pendente(s) — era 2 antes da correção, e o fechamento travava');
+  ok('e a futura entra como informativa', estado.informativos === 1, JSON.stringify(estado));
+
+  // Planilha em uso: a linha JÁ está gravada como PENDENTE. Sem forçar, ela
+  // continuaria travando para sempre e o usuário teria de trocar o status de
+  // cada uma à mão, sem saber disso.
+  PEND.length = 0;
+  PEND.push(['Lançamentos', 'QIT 0047', 'Lançamento em período futuro',
+    'linha 1595 • 30/12/2026', 'PENDENTE', 'olhei, é de dezembro mesmo', new Date()]);
+  ctx.escreverConferencia_([FUTURO]);
+  ok('a linha que já estava PENDENTE vira INFORMATIVO ao revalidar',
+    String(PEND[0][4]) === ctx.STATUS_INFORMATIVO_, JSON.stringify(PEND[0]));
+  ok('e a observação do operador é preservada',
+    /é de dezembro mesmo/.test(String(PEND[0][5])), JSON.stringify(PEND[0]));
+  ok('o fechamento destrava sozinho', ctx.estadoConferencia_().pendentes === 0,
+    'sem isso, consertar o código não consertaria a planilha dele');
+
+  // E o contrário: um problema de verdade marcado RESOLVIDO continua resolvido.
+  PEND.length = 0;
+  PEND.push(['Lançamentos', 'ABC 1234', 'Lançamento sem centro de custo', 'linha 10',
+    'RESOLVIDO', 'conferido com o fiscal', new Date()]);
+  ctx.escreverConferencia_([REAL]);
+  ok('RESOLVIDO de problema comum não é atropelado pela mudança',
+    String(PEND[0][4]) === 'RESOLVIDO', JSON.stringify(PEND[0]));
+})();
+
+console.log('\nRegras estáticas do informativo');
+(function () {
+  const fonte = fs.readFileSync('Codigo.gs', 'utf8');
+  // Dois lugares decidem o status de uma linha: a que nasce e a que é herdada.
+  // Era exatamente aqui que o projeto já se queimou — verificação que cobre um
+  // lado de algo que tem dois.
+  ok('o status inicial tem dono único',
+    (fonte.match(/function statusInicialPendencia_/g) || []).length === 1 &&
+    (fonte.match(/statusInicialPendencia_\(/g) || []).length >= 4,
+    'escrito à mão nos dois lugares, um deles ficaria para trás');
+  ok('a lista de problemas informativos tem dono único',
+    (fonte.match(/const PROBLEMAS_INFORMATIVOS_ = \[/g) || []).length === 1);
+  ok('os dois lados usam o dono: a linha nova e a herdada',
+    /function casarAnteriores_[\s\S]{0,700}statusInicialPendencia_\(linha\[2\]\)/.test(fonte) &&
+    /function escreverConferencia_[\s\S]{0,2500}statusInicialPendencia_\(p\[2\]\)/.test(fonte));
+  ok('o informativo é FORÇADO, não só herdado',
+    /if \(ehProblemaInformativo_\(p\[2\]\)\) status = STATUS_INFORMATIVO_;/.test(fonte),
+    'a planilha em uso já tem linhas PENDENTE gravadas');
+  ok('os dois nomes da lista casam com os que o coletor escreve',
+    ctx.PROBLEMAS_INFORMATIVOS_.every(function (nome) {
+      return fonte.indexOf("'" + nome + "'") !== -1;
+    }), JSON.stringify(ctx.PROBLEMAS_INFORMATIVOS_) +
+    ' — um nome fora de sincronia faz a lista não pegar nada, em silêncio');
+})();
 
 console.log('\n' + (falhas ? 'FALHOU: ' + falhas + ' de ' + provas : 'TUDO OK: ' + provas + ' provas'));
 process.exit(falhas ? 1 : 0);

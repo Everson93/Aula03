@@ -6026,11 +6026,12 @@ function casarAnteriores_(linhasAnteriores, problemasAtuais) {
   const resultado = new Array((problemasAtuais || []).length);
 
   function novoItem(linha) {
-    let status = String(linha[4] || 'PENDENTE').trim().toUpperCase();
+    const inicial = statusInicialPendencia_(linha[2]);
+    let status = String(linha[4] || inicial).trim().toUpperCase();
     // A lista vem do dono único: escrita aqui à mão, ela rejeitaria
     // INFORMATIVO e devolveria a linha para PENDENTE a cada revalidação — o
     // informativo voltaria a bloquear o fechamento sem ninguém entender.
-    if (STATUS_PENDENCIA_.indexOf(status) === -1) status = 'PENDENTE';
+    if (STATUS_PENDENCIA_.indexOf(status) === -1) status = inicial;
     return { status: status, observacao: String(linha[5] || ''), consumido: false };
   }
 
@@ -6138,8 +6139,13 @@ function escreverConferencia_(problemas) {
     const agora = new Date();
     const linhas = problemas.map(function (p, indice) {
       const ant = anteriores.proximo(p, indice);
-      let status = String(ant.status || 'PENDENTE').toUpperCase();
-      if (STATUS_PENDENCIA_.indexOf(status) === -1) status = 'PENDENTE';
+      const inicial = statusInicialPendencia_(p[2]);
+      let status = String(ant.status || inicial).toUpperCase();
+      if (STATUS_PENDENCIA_.indexOf(status) === -1) status = inicial;
+      // Problema informativo por natureza NÃO herda PENDENTE de uma validação
+      // anterior: a linha antiga continuaria travando o fechamento, e não há o
+      // que o operador faça para destravar.
+      if (ehProblemaInformativo_(p[2])) status = STATUS_INFORMATIVO_;
       let observacao = ant.observacao || '';
       // Uma pendência RESOLVIDA permanece como exceção conferida mesmo que o
       // coletor continue identificando a condição. A aprovação não corrige o
@@ -18361,6 +18367,39 @@ const ACOES_PENDENCIA_ = {
  */
 const STATUS_INFORMATIVO_ = 'INFORMATIVO';
 const STATUS_PENDENCIA_ = ['PENDENTE', 'EM ANÁLISE', 'RESOLVIDO', STATUS_INFORMATIVO_];
+
+/**
+ * Problemas que NASCEM informativos, e continuam informativos.
+ *
+ * "Lançamento em período futuro" descreve, por definição, algo que está FORA do
+ * período que se está fechando: a despesa não entra no Resumo deste mês e não
+ * pode torná-lo errado. Travar o fechamento por causa dela é travar novembro
+ * por causa de dezembro — e o operador não tem como resolver, porque não há
+ * nada errado para corrigir.
+ *
+ * O aviso CONTINUA: ele nasceu para pegar quem digitou 2027 no lugar de 2026, e
+ * isso ainda precisa aparecer. Mas como ponto de atenção, não como tranca.
+ *
+ * E é FORÇADO a cada revalidação, não só no nascimento: a linha que já está
+ * gravada como PENDENTE numa planilha em uso continuaria bloqueando para
+ * sempre, e o usuário teria de trocar o status de cada uma na mão sem saber
+ * disso.
+ */
+const PROBLEMAS_INFORMATIVOS_ = [
+  'Lançamento em período futuro',
+  'Leitura de KM em período futuro',
+];
+
+/** Dono único do status com que uma pendência nasce — e do que a prende nele. */
+function statusInicialPendencia_(problema) {
+  return PROBLEMAS_INFORMATIVOS_.indexOf(String(problema == null ? '' : problema).trim()) !== -1
+    ? STATUS_INFORMATIVO_ : 'PENDENTE';
+}
+
+/** O problema é informativo por natureza? */
+function ehProblemaInformativo_(problema) {
+  return statusInicialPendencia_(problema) === STATUS_INFORMATIVO_;
+}
 
 function acaoDaPendencia_(problema) {
   return ACOES_PENDENCIA_[String(problema || '').trim()] || null;
