@@ -167,7 +167,7 @@ td.dia-tot, tr.dia-tot td { background: var(--bg-2); font-weight: 600; border-bo
         <svg viewBox="0 0 24 24" fill="none" stroke="#3ad7f5" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 18h18"/><path d="M4 18v-3h16v3"/><path d="M6 15V7h12v8"/><path d="M6 11h12"/><path d="M12 7v8"/></svg>
       </div>
       <div style="min-width:0">
-        <div class="eyebrow">Centro de controle · Expedição · versão 17/11-j (entregas por loja)</div>
+        <div class="eyebrow">Centro de controle · Expedição · versão 03/12 (aba loja × mês)</div>
         <h1>Paletes Expedidos</h1>
         <p id="fileInfo">Leitura da planilha EMBARQUE EXPEDIÇÃO: CD, CP2 e FLV por loja, frota própria e terceiros.</p>
       </div>
@@ -240,6 +240,7 @@ td.dia-tot, tr.dia-tot td { background: var(--bg-2); font-weight: 600; border-bo
       </div>
       <div class="fgroup" style="margin-left:auto">
         <button type="button" class="btn-primary" id="btnExportar" title="Gera o .xlsx do período selecionado (De / Até) no modelo Base Importação: CD, FLV e CP02, frota própria e Vieira Transportes, mais as abas por dia">Exportar período</button>
+        <label class="chip" title="Inclui no Exportar período e no Consolidado mensal uma aba com os paletes de cada loja por mês (total, Giassi e Vieira)"><input type="checkbox" id="xLojaMes" checked><span class="dot"></span>Aba loja × mês</label>
         <button type="button" id="btnMensal" title="Gera o .xlsx consolidado por mês do ano (CD + CP02 + FLV): Giassi e Vieira com paletes, viagens (Carreta 28) e KM; valor em branco para preencher">Consolidado mensal</button>
       </div>
     </div>
@@ -331,12 +332,13 @@ td.dia-tot, tr.dia-tot td { background: var(--bg-2); font-weight: 600; border-bo
       localStorage.setItem('paletes-prefs', JSON.stringify({
         estado: { frota: estado.frota, aba: estado.aba, ordem: estado.ordem },
         oCD: $('oCD').checked, oCP2: $('oCP2').checked, oFLV: $('oFLV').checked,
-        dTransf: $('dTransf').checked, dOutros: $('dOutros').checked
+        dTransf: $('dTransf').checked, dOutros: $('dOutros').checked, xLojaMes: $('xLojaMes').checked
       }));
     } catch (e) { /* sem armazenamento: segue sem lembrar */ }
   }
   const prefs = lerPrefs();
-  ['oCD', 'oCP2', 'oFLV', 'dTransf', 'dOutros'].forEach(k => { if (typeof prefs[k] === 'boolean') $(k).checked = prefs[k]; });
+  ['oCD', 'oCP2', 'oFLV', 'dTransf', 'dOutros', 'xLojaMes'].forEach(k => { if (typeof prefs[k] === 'boolean') $(k).checked = prefs[k]; });
+  $('xLojaMes').addEventListener('change', () => salvarPrefs());
 
   function toast(msg) {
     const t = $('toast'); t.textContent = msg; t.hidden = false;
@@ -1152,6 +1154,7 @@ td.dia-tot, tr.dia-tot td { background: var(--bg-2); font-weight: 600; border-bo
     ABAS_DIA.forEach(([nomeAba, soTerceiro, rotulo, cor]) => abaPorDia(wb, ini, fim, nomeMes, nomeAba, soTerceiro, rotulo, cor));
     abaDiaLoja(wb, ini, fim, nomeMes);
     abaViagensLoja(wb, ini, fim, nomeMes);
+    if ($('xLojaMes').checked) abaLojaMes(wb, entregasExport(ini, fim), ini, fim, lojasExport(), textoLojasSel() + ' \u00b7 ' + rotuloPeriodo(ini, fim));
     return new Uint8Array(await wb.xlsx.writeBuffer());
   }
 
@@ -1624,6 +1627,100 @@ td.dia-tot, tr.dia-tot td { background: var(--bg-2); font-weight: 600; border-bo
     for (let j = 2; j <= NC; j++) ws.getColumn(j).width = 8.5;
   }
 
+  /* Aba "Loja por m\u00eas": paletes de cada loja em cada m\u00eas do per\u00edodo, em tr\u00eas quadros
+     (Total, Giassi = pr\u00f3pria + placa em branco, Vieira = terceiros). Total da linha e TOTAL do m\u00eas em f\u00f3rmulas;
+     o quadro Total soma Giassi + Vieira por f\u00f3rmula. */
+  function abaLojaMes(wb, L, ini, fim, lojas, sub) {
+    const meses = [];
+    for (let m = ini.slice(0, 7); m <= fim.slice(0, 7);) {
+      meses.push(m);
+      const y = +m.slice(0, 4), mm = +m.slice(5, 7);
+      m = mm === 12 ? (y + 1) + '-01' : y + '-' + String(mm + 1).padStart(2, '0');
+    }
+    const soma = {};
+    L.forEach(e => { const k = e.destino + '|' + e.data.slice(0, 7) + '|' + (grupoFrota(e) === 'vv' ? 'V' : 'G'); soma[k] = (soma[k] || 0) + e.qtd; });
+    const ws = wb.addWorksheet('Loja por m\u00eas', { properties: { tabColor: { argb: 'FF1E6B45' } }, views: [{ state: 'frozen', xSplit: 2, ySplit: 0, showGridLines: false }],
+      pageSetup: { orientation: 'landscape', fitToPage: true, fitToWidth: 1, fitToHeight: 0, paperSize: 9 } });
+    const fino = { style: 'thin', color: { argb: 'FFD0D7E1' } };
+    const borda = { top: fino, left: fino, bottom: fino, right: fino };
+    const nc = 2 + meses.length + 1;               // Loja, Nome, meses..., Total
+    const cl = j => ws.getColumn(j).letter;
+    const cTot = nc;
+    ws.mergeCells(1, 1, 1, nc);
+    const t = ws.getCell(1, 1);
+    t.value = 'Paletes por loja e m\u00eas';
+    t.font = { name: 'Calibri', size: 13, bold: true, color: { argb: 'FFFFFFFF' } };
+    t.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF263445' } };
+    t.alignment = { vertical: 'middle', indent: 1 };
+    ws.getRow(1).height = 26;
+    ws.mergeCells(2, 1, 2, nc);
+    ws.getCell(2, 1).value = sub + ' \u00b7 CD + CP02 + FLV \u00b7 Giassi = frota pr\u00f3pria (inclui placa em branco), Vieira = terceiros';
+    ws.getCell(2, 1).font = { name: 'Calibri', size: 9, italic: true, color: { argb: 'FF5A6675' } };
+    ws.getCell(2, 1).alignment = { wrapText: true, vertical: 'middle', indent: 1 };
+    ws.getRow(2).height = 28;
+    const nomeMes = m => MESES_NOME[+m.slice(5, 7) - 1].slice(0, 3) + '/' + m.slice(2, 4);
+    const quadros = [['Total (Giassi + Vieira)', 'T', 'FF263445', 'FFE3E8EF'], ['Giassi (frota pr\u00f3pria)', 'G', 'FF1F4E79', 'FFDCE6F2'], ['Vieira (terceiros)', 'V', 'FFB45309', 'FFFCE8D4']];
+    const nL = lojas.length;
+    // posi\u00e7\u00e3o de cada quadro: t\u00edtulo, cabe\u00e7alho, lojas, TOTAL e uma linha em branco
+    const inicio = {};
+    let r = 4;
+    quadros.forEach(([, k]) => { inicio[k] = r; r += 2 + nL + 2; });
+    quadros.forEach(([titulo, k, cor, claro]) => {
+      const r0 = inicio[k];
+      ws.mergeCells(r0, 1, r0, nc);
+      const h = ws.getCell(r0, 1);
+      h.value = titulo;
+      h.font = { name: 'Calibri', size: 11, bold: true, color: { argb: 'FFFFFFFF' } };
+      h.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: cor } };
+      h.alignment = { vertical: 'middle', indent: 1 };
+      ['C\u00f3digo', 'Loja'].concat(meses.map(nomeMes), ['Total']).forEach((v, j) => {
+        const c = ws.getCell(r0 + 1, j + 1);
+        c.value = v;
+        c.font = { name: 'Calibri', size: 10, bold: true, color: { argb: cor } };
+        c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: claro } };
+        c.alignment = { horizontal: j < 2 ? 'left' : 'center', vertical: 'middle' };
+        c.border = { bottom: { style: 'medium', color: { argb: cor } } };
+      });
+      const p0 = r0 + 2, pT = p0 + nL;
+      lojas.forEach(([rot, chave], i) => {
+        const n = p0 + i;
+        const zebra = i % 2 ? 'FFF6F8FB' : 'FFFFFFFF';
+        const vals = [rot, nome(chave)];
+        meses.forEach((m, j) => {
+          const g = soma[chave + '|' + m + '|G'] || 0, v = soma[chave + '|' + m + '|V'] || 0;
+          if (k === 'T') {
+            const c = cl(3 + j);
+            vals.push({ formula: `${c}${inicio.G + 2 + i}+${c}${inicio.V + 2 + i}`, result: g + v });
+          } else vals.push(k === 'G' ? g : v);
+        });
+        const tl = meses.reduce((a, m) => a + (k !== 'V' ? soma[chave + '|' + m + '|G'] || 0 : 0) + (k !== 'G' ? soma[chave + '|' + m + '|V'] || 0 : 0), 0);
+        vals.push(meses.length ? { formula: `SUM(${cl(3)}${n}:${cl(cTot - 1)}${n})`, result: tl } : 0);
+        vals.forEach((v, j) => {
+          const c = ws.getCell(n, j + 1);
+          c.value = v;
+          c.border = borda;
+          c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: zebra } };
+          c.font = { name: 'Calibri', size: 10, bold: j === 0 || j === nc - 1, color: { argb: j === 0 ? 'FF33414F' : 'FF1B2430' } };
+          c.alignment = { horizontal: j < 2 ? 'left' : 'right', vertical: 'middle' };
+          if (j >= 2) c.numFmt = '#,##0;-#,##0;"-"';
+        });
+      });
+      for (let j = 1; j <= nc; j++) {
+        const c = ws.getCell(pT, j);
+        if (j === 1) c.value = 'TOTAL';
+        else if (j > 2) c.value = { formula: `SUM(${cl(j)}${p0}:${cl(j)}${pT - 1})` };
+        c.font = { name: 'Calibri', size: 10, bold: true, color: { argb: 'FFFFFFFF' } };
+        c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: cor } };
+        c.alignment = { horizontal: j <= 2 ? 'left' : 'right', vertical: 'middle' };
+        if (j > 2) c.numFmt = '#,##0';
+      }
+    });
+    ws.getColumn(1).width = 8;
+    ws.getColumn(2).width = 12;
+    for (let j = 3; j < nc; j++) ws.getColumn(j).width = 9.5;
+    ws.getColumn(nc).width = 11;
+  }
+
   const CALC_NOME = 'C\u00e1lculo por loja', CALC = "'" + CALC_NOME + "'";
 
   /* Aba de prova real do KM: uma linha por mês e loja, com as contas em fórmulas.
@@ -1957,6 +2054,11 @@ td.dia-tot, tr.dia-tot td { background: var(--bg-2); font-weight: 600; border-bo
     }
     [12, 10, 10, 12, 14, 10, 10, 12, 14, 13, 15].forEach((w, j) => { ws.getColumn(j + 1).width = w; });
     abaEntregasMensal(wb, ano);
+    if ($('xLojaMes').checked) {
+      const LA = DADOS.entregas.filter(e => !e.extra && e.tipo === 'loja' && e.data.slice(0, 4) === ano);
+      const ultA = LA.reduce((a, e) => e.data > a ? e.data : a, ano + '-01-01');
+      abaLojaMes(wb, LA, ano + '-01-01', ultA, LOJAS_MODELO, 'Todas as lojas \u00b7 ' + ano + ' at\u00e9 ' + br(ultA) + ' \u00b7 n\u00fameros reais lan\u00e7ados (sem proje\u00e7\u00e3o e sem a regra Vieira)');
+    }
     abaCalculoLoja(wb, rows, ano);
     return new Uint8Array(await wb.xlsx.writeBuffer());
   }
