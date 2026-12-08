@@ -1,0 +1,11 @@
+# Fotos do acervo: só imagens, nada de executar script aqui.
+Options -Indexes
+<FilesMatch "\.(php|phtml|phar|pl|py|cgi|sh|html?|js|svg)$">
+  Require all denied
+</FilesMatch>
+<IfModule mod_php.c>
+  php_flag engine off
+</IfModule>
+<IfModule mod_headers.c>
+  Header set Cache-Control "public, max-age=31536000, immutable"
+</IfModule>

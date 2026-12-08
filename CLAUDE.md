@@ -93,12 +93,17 @@ fantasias + simulação do sistema do ateliê. Detalhes em
 - `logica.js`, `contrato.js` — regras puras (rodam no navegador e no Node), reaproveitáveis no MVP
 - `simulacao/` — sistema do ateliê simulado no navegador; **não vai para a hospedagem**
 - `simulacao/montar.js <saida.html>` — junta tudo num HTML único (o artefato de simulação)
+- `sistema/` — versão de verdade para a Hostinger (PHP 8 + SQLite): `sistema/php/` (servidor),
+  `armazem.js` (liga o painel ao servidor), `reserva.js` (fila de reservas do site).
+  `node sistema/montar.js <pasta>` gera o zip e o `LEIA-ANTES-DE-INSTALAR.txt` com a chave.
+  O painel do sistema é o mesmo `simulacao/painel.js` + `estado.js`; o modo sistema é `LOJA.sistema`
 
 ```bash
 cd site-fantasias
 node conferir_landing.js                  # regras, dados, contrato, estado da simulação
 node testes_navegador/navegador.js        # fluxos no Chromium (precisa do playwright)
 node simulacao/gerar_agenda.js            # depois de mudar dados.js (a suíte confere que está em dia)
+node sistema/testes/ponta_a_ponta.js      # zip montado + php -S + Chromium (precisa de php com pdo_sqlite)
 ```
 
 Regras do site, além das gerais acima (pt-BR, mutação, todos os lados do contrato):
@@ -106,4 +111,8 @@ Regras do site, além das gerais acima (pt-BR, mutação, todos os lados do cont
 - Regra de negócio nova vai em `logica.js` com prova; a tela só chama.
 - Permissão conferida no estado (`exigir`), não só escondendo botão.
 - Parâmetro novo em `config.js` com comentário; a suíte confere a coerência (dias fechados × horários, sinal 30–50...).
-- O CI (`.github/workflows/site-fantasias.yml`) roda as duas suítes a cada envio que mexe na pasta.
+- O CI (`.github/workflows/site-fantasias.yml`) roda as suítes a cada envio que mexe na pasta.
+- Sistema: o que vem do site público (`reserva.php`) é pedido, não verdade — o painel recalcula.
+  Equipe, cópia e restauração são conferidas no servidor (`api.php`); as demais permissões, no estado.
+  O `sistema/testes/roteador.php` imita o `.htaccess` (php -S não lê): mudou um, muda o outro (há regra).
+  Arquivo interno do pacote começa com `_` (o `.htaccess` bloqueia).

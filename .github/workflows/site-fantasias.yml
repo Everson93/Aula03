@@ -43,3 +43,10 @@ jobs:
           npx playwright install --with-deps chromium
       - name: testes_navegador/navegador.js
         run: node testes_navegador/navegador.js
+      - name: PHP para o pacote da Hostinger
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: pdo_sqlite
+      - name: sistema/testes/ponta_a_ponta.js
+        run: node sistema/testes/ponta_a_ponta.js

@@ -193,7 +193,10 @@
       return r.status === 'pendente' || r.status === 'confirmada' || r.status === 'retirada' || r.status === 'concluida';
     }).map(function (r) {
       var fim = r.status === 'retirada' && dia > r.devolucao ? dia : r.devolucao;
-      return { fantasia: r.fantasia, tamanho: r.tamanho, unidade: r.unidade, retirada: r.retirada, devolucao: fim };
+      var x = { fantasia: r.fantasia, tamanho: r.tamanho, unidade: r.unidade, retirada: r.retirada, devolucao: fim };
+      // Reserva do site sem sinal: o servidor tira da vitrine quando vence, mesmo com o painel fechado.
+      if (r.status === 'pendente' && r.pedido && r.pedido.expiraEm) x.expiraEm = r.pedido.expiraEm;
+      return x;
     });
     return reservas.concat(bloqueiosAtivos().map(function (b) {
       var f = fantasiaDe(b.fantasia);

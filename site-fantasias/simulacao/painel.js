@@ -263,7 +263,7 @@
   }
   function linha(p, extra, acoes) {
     return '<tr>' +
-      '<td><button type="button" class="sis-link sis-forte" data-acao="detalhe" data-id="' + p.id + '">' + p.id + '</button></td>' +
+      '<td><button type="button" class="sis-link sis-forte" data-acao="detalhe" data-id="' + p.id + '">' + p.id + '</button>' + (p.codigoSite ? '<div class="sis-mudo pn-cod" title="Código que a cliente recebeu na mensagem">' + esc(p.codigoSite) + '</div>' : '') + '</td>' +
       '<td>' + (p.clienteId ? '<button type="button" class="sis-link" data-acao="cliente" data-id="' + p.clienteId + '">' + esc(nome(p)) + '</button>' : esc(nome(p))) + '</td>' +
       '<td>' + esc(pecasTxt(p)) + '<div class="sis-mudo pn-cod">' + esc(unidadesTxt(p)) + '</div></td>' +
       '<td class="sis-num">' + curta(p.retirada) + ' → ' + curta(p.devolucao) + (extra ? '<div class="sis-mudo">' + extra + '</div>' : '') + '</td>' +
@@ -348,7 +348,7 @@
     if (!sai.length && !volta.length && !atr.length && !pend.length) {
       var prox = rs.filter(function (p) { return (p.status === 'confirmada' && p.retirada > d) || (p.status === 'retirada' && p.devolucao > d); })
         .map(function (p) { return p.status === 'confirmada' ? p.retirada : p.devolucao; }).sort()[0];
-      if (prox) html += '<div class="pn-vazio"><p>Próximo dia com movimento: <strong>' + esc(L.dataComDia(prox)) + '</strong></p>' + botao('ir-dia', '', 'Ir para esse dia', false, ' data-dia="' + prox + '"') + '</div>';
+      if (prox) html += '<div class="pn-vazio"><p>Próximo dia com movimento: <strong>' + esc(L.dataComDia(prox)) + '</strong></p>' + (SISTEMA ? '' : botao('ir-dia', '', 'Ir para esse dia', false, ' data-dia="' + prox + '"')) + '</div>';
     }
     return html;
   }
@@ -392,10 +392,10 @@
         cartao('Peças para alugar', 'Busque a fantasia, escolha o tamanho e a peça física. Pode pôr várias no mesmo pedido (família, quadrilha).',
           '<input type="search" id="pdv-busca" class="pn-busca" placeholder="Nome, código ou tema (noiva, JN03, junina)" autocomplete="off" value="' + esc(carrinho.busca) + '">' +
           '<div id="pdv-resultados" class="pn-resultados"></div><div id="pdv-escolha"></div>') +
-        cartao('Complementos', 'Maquiagem e descartáveis são vendidos; os outros são alugados junto.', '<div id="pdv-complementos"></div>') +
         cartao('Itens à venda', 'Produtos que a cliente leva e não devolve (chapéu, maquiagem, tiara). Dá para vender sem alugar nada.',
           '<input type="search" id="pdv-busca-prod" class="pn-busca" placeholder="Buscar item (nome ou código V001)" autocomplete="off" value="' + esc(carrinho.buscaProduto) + '">' +
           '<div id="pdv-produtos"></div>') +
+        cartao('Complementos das fantasias', 'Os que vêm no cadastro de cada fantasia. Maquiagem e descartáveis são vendidos; os outros são alugados junto.', '<div id="pdv-complementos"></div>') +
       '</div>' +
       '<aside class="sis-pdv__resumo"><div class="sis-cartao sis-cupom">' +
         '<h2>Pedido' + (carrinho.deOrcamento ? ' <small class="sis-mudo">do orçamento ' + esc(carrinho.deOrcamento) + '</small>' : '') + '</h2><div id="pdv-itens"></div>' +
@@ -1205,10 +1205,10 @@
     var t = L.normalizar(buscaPedidos);
     var desc = filtroPedidos === 'concluida' || filtroPedidos === 'cancelada';
     var lista = rs.filter(function (p) { return filtro[2](visivel(p)); }).filter(function (p) {
-      return !t || L.normalizar([p.id, nome(p), pecasTxt(p), unidadesTxt(p)].join(' ')).indexOf(t) !== -1;
+      return !t || L.normalizar([p.id, p.codigoSite || '', nome(p), pecasTxt(p), unidadesTxt(p)].join(' ')).indexOf(t) !== -1;
     }).sort(function (a, b) { var r = a.retirada < b.retirada ? -1 : a.retirada > b.retirada ? 1 : 0; return desc ? -r : r; });
     return '<div class="sis-barra">' + botao('ir', '', '+ Nova venda', true, ' data-pagina="venda"') +
-      '<input type="search" id="sis-busca-ped" class="pn-busca" placeholder="Buscar por pedido, cliente, fantasia ou peça" value="' + esc(buscaPedidos) + '"></div>' +
+      '<input type="search" id="sis-busca-ped" class="pn-busca" placeholder="Buscar por pedido, código do site, cliente, fantasia ou peça" value="' + esc(buscaPedidos) + '"></div>' +
       '<div class="pn-filtros">' + FILTROS.map(function (x) {
         var n = rs.filter(function (p) { return x[2](visivel(p)); }).length;
         return '<button type="button" class="pn-filtro" data-acao="filtro" data-filtro="' + x[0] + '" aria-pressed="' + (x[0] === filtroPedidos) + '">' + x[1] + ' <span>' + n + '</span></button>';
@@ -2016,9 +2016,9 @@
    * CONFIGURAÇÕES (dona): dados da loja; no sistema, equipe e cópia de segurança
    * ===================================================================== */
   var CAMPOS_CONFIG = [
-    ['whatsapp', 'WhatsApp da loja (com DDD)', 'Ex.: (91) 98888-7777', function () { return C.whatsappCentral; }],
+    ['whatsapp', 'WhatsApp (com DDD)', 'Ex.: (91) 98888-7777', function () { return C.whatsappCentral; }],
     ['endereco', 'Endereço', 'Rua, número, bairro', function () { return C.local.endereco; }],
-    ['cidade', 'Cidade', '', function () { return C.cidade; }],
+    ['cidade', 'Cidade', 'Ex.: Belém', function () { return C.local.cidade || (C.cidade === 'sua cidade' ? '' : C.cidade); }],
     ['uf', 'UF', 'PA', function () { return C.local.uf; }],
     ['referencia', 'Ponto de referência', 'Ex.: em frente à praça', function () { return C.local.referencia; }],
     ['instagram', 'Instagram', '@cantinhodaday', function () { return C.instagram; }],
@@ -2032,13 +2032,15 @@
         var v = c[3](); v = v == null ? '' : String(v);
         return '<label>' + c[1] + ' <input data-cfg="' + c[0] + '" value="' + esc(c[0] === 'whatsapp' ? formatarFone(v) : v) + '" placeholder="' + esc(c[2]) + '"></label>';
       }).join('') + '</div><p class="pn-msg" id="cfg-msg" hidden></p>' +
-      '<button type="button" class="botao botao--destaque pn-botao" id="cfg-salvar">Salvar dados da loja</button>');
+      '<div class="sis-barra"><button type="button" class="botao botao--destaque pn-botao" id="cfg-salvar">Salvar dados da loja</button></div>');
     if (SISTEMA) {
       html += cartao('Equipe', 'Cada pessoa entra com o próprio usuário; tudo o que ela faz fica registrado com o nome dela.', '<div id="cfg-equipe"><p class="pn-dica">Carregando…</p></div>',
         '<button type="button" class="botao botao--leve pn-botao" id="cfg-nova-pessoa">+ Pessoa</button>');
-      html += cartao('Cópia de segurança', 'Baixe uma cópia de tudo (pedidos, clientes, caixa, acervo) e guarde fora do servidor, pelo menos uma vez por semana.',
-        '<a class="botao botao--leve pn-botao" href="' + esc(ARM.urlBackup || '#') + '" download>Baixar cópia de segurança</a>' +
-        '<p class="pn-dica">A cópia tem dados pessoais dos clientes: guarde num lugar com senha.</p>');
+      html += cartao('Cópia de segurança', 'Baixe uma cópia de tudo (pedidos, clientes, caixa, acervo) e guarde fora do servidor, pelo menos uma vez por semana. O servidor também guarda sozinho uma cópia por dia dos últimos 30 dias.',
+        '<div class="sis-barra"><a class="botao botao--leve pn-botao" href="' + esc(ARM.urlBackup || '#') + '" download>Baixar cópia de segurança</a>' +
+        '<label class="botao botao--leve pn-botao">Restaurar uma cópia<input type="file" accept=".json,application/json" id="cfg-restaurar" hidden></label></div>' +
+        '<p class="pn-dica">A cópia tem dados pessoais dos clientes: guarde num lugar com senha. As fotos não vão no arquivo (ficam no servidor, que a Hostinger também copia).</p>' +
+        '<p class="pn-msg pn-msg--erro" id="cfg-rest-erro" hidden></p>');
     }
     return html;
   }
@@ -2057,6 +2059,13 @@
     if (!SISTEMA) return;
     pintarEquipe();
     $('cfg-nova-pessoa').addEventListener('click', function () { abrirPessoa(null); });
+    $('cfg-restaurar').addEventListener('change', function (e) {
+      var arq = e.target.files && e.target.files[0];
+      if (!arq) return;
+      if (!window.confirm('Restaurar a cópia "' + arq.name + '"? Tudo o que foi feito depois dela some (o estado de agora fica guardado nas cópias do servidor).')) { e.target.value = ''; return; }
+      arq.text().then(function (t) { return ARM.restaurar(t); }).then(function () { location.reload(); },
+        function (x) { var m = $('cfg-rest-erro'); m.textContent = x.message; m.hidden = false; });
+    });
   }
   function pintarEquipe() {
     ARM.equipe_listar().then(function (lista) {

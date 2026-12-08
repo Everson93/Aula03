@@ -119,6 +119,116 @@ com sinal pago vindas desta página.
 
 Para testar no computador, basta abrir o `index.html` no navegador.
 
+Isso publica só a vitrine (as reservas chegam pelo WhatsApp). Para ter o
+painel do ateliê funcionando de verdade, com login e banco de dados, use o
+pacote da Hostinger abaixo.
+
+## Sistema na Hostinger (versão de verdade)
+
+O mesmo site e o mesmo painel da simulação, agora com servidor: PHP 8 +
+SQLite, que a **Hospedagem de sites** da Hostinger já tem. Não precisa criar
+banco nem configurar nada.
+
+### Montar o pacote
+
+```bash
+node sistema/montar.js ../saida
+```
+
+Gera em `../saida`:
+
+- `cantinho-sistema.zip`: o que vai para a hospedagem;
+- `LEIA-ANTES-DE-INSTALAR.txt`: os passos e a **chave de instalação**. Ela
+  muda a cada montagem e não vai no zip; não envie esse arquivo.
+
+### Instalar
+
+1. hPanel → **Sites** → seu domínio → **Gerenciador de arquivos** → abra
+   `public_html` (apague o `default.php` da Hostinger, se houver).
+2. **Enviar** o `cantinho-sistema.zip` → clique com o botão direito →
+   **Extrair** para `public_html` mesmo (os arquivos ficam direto lá, não
+   numa subpasta).
+3. hPanel → **Segurança → SSL**: confira que o certificado está ativo e ligue
+   **Forçar HTTPS**.
+4. Abra `https://seudominio.com.br/instalar.php`, digite a chave do
+   `LEIA-ANTES-DE-INSTALAR.txt` e crie a conta da dona. Pode começar com o
+   acervo de exemplo (34 fantasias sem foto) e ir trocando.
+5. Entre em `https://seudominio.com.br/painel.php` → **Configurações**:
+   WhatsApp, endereço, cidade, chave Pix e CNPJ da loja. O site usa esses
+   dados na hora; enquanto faltarem, mostra o aviso e o botão de reservar fica
+   desligado. Em **Configurações → Equipe**, cadastre as atendentes.
+
+Para atualizar depois: monte de novo e extraia por cima. Os dados não ficam em
+`public_html` (veja abaixo), então não são apagados. Só não rode o
+`instalar.php` de novo: depois de instalado, ele apenas manda para o painel.
+
+### Como funciona
+
+| Parte | O que faz |
+| --- | --- |
+| `index.html` | o site de sempre; o acervo, as peças ocupadas e os dados da loja vêm de `publico.php` (sem nome de cliente) |
+| `sistema/reserva.js` + `reserva.php` | ao tocar em "Reservar pelo WhatsApp", a mensagem ganha um **código** (ex.: `S-K7QM2`) e a reserva entra numa fila no servidor; a peça já fica ocupada no site por `reservaSiteMinutos` |
+| `painel.php` | login; depois, o painel da simulação, com o dia de hoje e quem entrou (sem troca de dia nem de atendente) |
+| `sistema/armazem.js` | salva cada ação no servidor; envia as fotos antes; a cada 15 s busca novidades e importa as reservas do site como "aguardando sinal" |
+| `api.php` | salvar com versão, fotos, senha, equipe, cópia de segurança, restaurar |
+| `instalar.php` | uma vez: chave de instalação, conta da dona, acervo de exemplo |
+
+O que vem do site é tratado como pedido, não como verdade: o painel confere a
+peça na agenda (pega outra livre do mesmo tamanho se aquela foi tomada) e
+recalcula preço, sinal e caução. Sem peça livre, ou com dado estranho, vira um
+**aviso** no Início ("Já avisei" tira da lista).
+
+**Onde ficam os dados.** Banco (`loja.sqlite`), fotos de vistoria e sessões
+ficam em `cantinho-privado/`, **ao lado** de `public_html`, fora do alcance do
+navegador. Se a hospedagem não deixar criar essa pasta, o sistema usa
+`privado/`, dentro do site, bloqueada pelo `.htaccess`. Fotos do acervo vão
+para `fotos/` (públicas, é a vitrine); fotos de vistoria só abrem com senha.
+O `.htaccess` também bloqueia os arquivos internos (`_*.php`, `.json`,
+`.sqlite`).
+
+**Dois computadores ao mesmo tempo.** O estado da loja é um documento com
+número de versão. Se outro computador salvou antes, o servidor recusa, a tela
+recarrega com o que está lá e avisa: *confira se a sua última ação aparece;
+se não, faça de novo*. Com o painel buscando novidades a cada 15 s, isso só
+acontece quando duas pessoas mexem no mesmo intervalo de poucos segundos.
+
+**Cópia de segurança.** O servidor guarda sozinho uma cópia por dia (as
+últimas 30). Em **Configurações → Cópia de segurança**, a dona baixa um arquivo
+com tudo (sem as fotos e sem senhas) e pode restaurar um.
+
+**Senhas.** `password_hash` do PHP (bcrypt), sessão de 12 h sem uso, cookie
+`HttpOnly` + `SameSite=Strict`, cabeçalho próprio contra CSRF. Cinco senhas
+erradas seguidas para um usuário (ou vinte de um mesmo endereço) bloqueiam por
+15 minutos. Desligar alguém da equipe ou trocar a senha derruba a sessão na
+hora.
+
+### Limites conhecidos
+
+- **Permissões dentro do painel.** Equipe, cópia e restauração são conferidas
+  no servidor. As outras (desconto acima do limite, sangria, cancelar com
+  estorno...) são conferidas no estado (`exigir`), que roda no navegador: uma
+  atendente com conhecimento técnico conseguiria contornar. Para uma loja
+  pequena com equipe de confiança, serve; para ir além, cada ação precisaria
+  virar uma chamada própria no servidor.
+- **Pix e WhatsApp continuam manuais**: o atendente confere o Pix no app do
+  banco e marca "Sinal recebido"; as mensagens abrem no WhatsApp do aparelho.
+- **Contrato**: o modelo precisa de revisão de um advogado antes de usar.
+- A busca de novidades é a cada 15 s (sem aviso instantâneo).
+
+### Testar no computador
+
+```bash
+node sistema/testes/ponta_a_ponta.js
+```
+
+Monta o zip, sobe com `php -S` (precisa de PHP 8 com `pdo_sqlite`) e percorre no
+Chromium: instalação com chave, login e limite de tentativas, equipe, dados da
+loja chegando ao site, item à venda, foto do acervo indo para `fotos/`, foto de
+vistoria fechada, reserva pelo site até virar pedido no painel, conflito entre
+dois computadores, acesso desligado, cópia e restauração, sair. O roteador do
+teste (`sistema/testes/roteador.php`) faz o papel do `.htaccess`, e uma regra
+confere que os dois bloqueiam o mesmo.
+
 ## Simular antes de subir
 
 ```bash
@@ -158,7 +268,9 @@ dados e as fontes estão em [`PESQUISA_PAINEL.md`](PESQUISA_PAINEL.md).
 | Pedidos | todos, por situação; cancelamento (estorno até 7 dias antes, depois vira crédito na loja) |
 | Contrato | sai preenchido do pedido (cliente, peças com etiqueta e valor de reposição, datas, valores, formas de pagamento, laudo da vistoria), com as mesmas 12 cláusulas do modelo; botão em Pedidos, Recibo e Retirada |
 | Clientes | cadastro mínimo, CPF mascarado, consentimento de marketing à parte, crédito na loja, direitos do titular |
-| Acervo | onde está cada peça física no dia; **cadastrar e editar fantasias com fotos** (até 4, a primeira é a capa; reduzidas para o celular), preços, tamanhos com medidas e estoque, complementos e "aparece no site"; bloquear e liberar peça; **Exportar para o site** gera o `dados.js` |
+| Acervo | onde está cada peça física no dia; **cadastrar e editar fantasias com fotos** (até 4, a primeira é a capa; reduzidas para o celular), preços, tamanhos com medidas e estoque, complementos e "aparece no site"; bloquear e liberar peça; **itens à venda** (chapéu, maquiagem, tiara: código V001, preço, estoque, entrada e saída registradas); **Exportar para o site** gera o `dados.js` (só na simulação) |
+| Nova venda → Itens à venda | vende itens avulsos junto com um aluguel ou sozinhos, sem cadastro de cliente; não deixa vender mais do que há; a venda baixa o estoque e cancelar devolve; o Início avisa quando um item chega a `estoqueBaixo` |
+| Configurações (dona) | WhatsApp, endereço, cidade, Instagram, chave Pix, CNPJ/CPF e endereço do contrato, valendo por cima do `config.js`; no sistema, também equipe e cópia de segurança |
 | Caixa | abertura, sangria, suprimento, fechamento com conferência cega |
 | Privacidade | registro das operações, pedidos dos titulares com prazo, guardas vencidas |
 
@@ -177,7 +289,7 @@ ganhou `reposicao` (valor de reposição, de exemplo).
 node conferir_landing.js
 ```
 
-971 provas: formatação pt-BR (nunca `toFixed`), sugestão de tamanho (nunca
+1119 provas: formatação pt-BR (nunca `toFixed`), sugestão de tamanho (nunca
 sugere menor que o ideal), filtros, orçamento em centavos, mensagem e link do
 WhatsApp, coerência de `dados.js` com `config.js` (loja existe, temas
 existem, medidas completas, sinal entre 30 e 50, nenhum nome de marca
@@ -189,7 +301,11 @@ conflito a marca (nome, fontes, logo), as regras do balcão (CPF, acerto da cau�
 cancelamento, situação de cada peça) e o "banco" da simulação rodando no
 Node: pedido do site, cadastro LGPD, pedido de balcão com várias peças e
 pagamento dividido, caixa (troco, sangria, conferência), cancelamento que vira
-crédito, anonimização, fotos vencidas, recomeçar.
+crédito, anonimização, fotos vencidas, recomeçar; itens à venda (código,
+validação, estoque que baixa na venda e volta no cancelamento, nunca negativo),
+dados da loja por cima do `config.js`, importação das reservas do site (valores
+recalculados, peça trocada se tomada, aviso quando não há) e o estado no modo
+sistema (dia de hoje, quem entrou, acervo só do servidor).
 
 A suíte foi validada por mutação: 13 defeitos reintroduzidos, todos
 derrubam a suíte com código de saída 1. Dois sobreviveram na primeira rodada e
@@ -269,6 +385,7 @@ se aparecer um nome da lista de marcas conhecidas.
 | `app.js` | interface |
 | `conferir_landing.js` | provas |
 | `simulacao/` | montador da versão de simulação (não publicar) |
+| `sistema/` | versão de verdade para a Hostinger: PHP (`sistema/php/`), ligação do painel ao servidor, fila de reservas, montador do zip e teste de ponta a ponta |
 
 ## Próxima etapa (depois do sinal verde)
 

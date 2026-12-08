@@ -150,11 +150,44 @@ const texto = async (p, sel) => ((await p.textContent(sel)) || '').replace(/\s+/
     prova('cadastro: ficha com galeria de 2 fotos', (await p.locator('.ficha__mini').count()) === 2);
   });
 
+  /* 6. Item à venda: cadastro no Acervo, venda sozinho no balcão, estoque; Configurações */
+  await cenario('item à venda e configurações', async () => {
+    const p = await pagina(b, {}, erros);
+    await p.goto(SIM + '#painel');
+    await p.evaluate(() => { window.SIM_LOJA.definirDia('2027-05-03'); window.SIM_LOJA.abrirCaixa(50); });
+    await p.click('[data-pagina="acervo"].sis-nav__item');
+    await p.click('[data-acao="novo-produto"]');
+    await p.click('#pr-ok');
+    prova('item: vazio mostra o que falta', (await texto(p, '#pr-erros')).includes('Nome do item'));
+    await p.fill('#pr-nome', 'Chapéu de palha'); await p.fill('#pr-preco', '15,00'); await p.fill('#pr-estoque', '2');
+    await p.click('#pr-ok');
+    await p.click('[data-acao="estoque-produto"][data-id="V001"]');
+    await p.fill('#es-qtd', '1'); await p.fill('#es-motivo', 'compra'); await p.click('#es-ok');
+    prova('item: entrada de estoque (2 + 1)', await p.evaluate(() => window.SIM_LOJA.produtoPorId('V001').estoque === 3));
+    await p.click('[data-pagina="venda"].sis-nav__item');
+    for (let i = 0; i < 3; i++) await p.click('[data-pdv="prod-mais"][data-v="V001"]');
+    prova('item: o + para no estoque', await p.isDisabled('[data-pdv="prod-mais"][data-v="V001"]'));
+    await p.click('#pdv-pagar');
+    await p.selectOption('[data-pg="forma"][data-i="0"]', 'pix'); await p.check('[data-pg="confirmado"][data-i="0"]');
+    await p.click('#pg-ok');
+    prova('item: venda só de item, sem cliente, com recibo', (await texto(p, '.sis-recibo')).includes('Chapéu de palha'));
+    await p.keyboard.press('Escape');
+    prova('item: estoque zerou e o Início avisa', await p.evaluate(() => window.SIM_LOJA.produtoPorId('V001').estoque === 0) &&
+      (await (async () => { await p.click('[data-pagina="inicio"].sis-nav__item'); return (await texto(p, '#sis-conteudo')).includes('Itens à venda acabando'); })()));
+    await p.click('[data-pagina="config"].sis-nav__item');
+    await p.fill('[data-cfg="whatsapp"]', '123'); await p.click('#cfg-salvar');
+    prova('configurações: WhatsApp inválido recusado', (await texto(p, '#cfg-msg')).includes('DDD'));
+    await p.fill('[data-cfg="chavePix"]', 'pix@cantinho.com'); await p.fill('[data-cfg="whatsapp"]', '(91) 98888-7777'); await p.click('#cfg-salvar');
+    prova('configurações: salvo e aplicado', (await texto(p, '#cfg-msg')).includes('salvos') && await p.evaluate(() => window.CONFIG.pagamentos.chavePix === 'pix@cantinho.com'));
+    await p.selectOption('#sis-operador', 'Atendente');
+    prova('perfil: atendente não vê Configurações', !(await p.isVisible('[data-pagina="config"].sis-nav__item')));
+  });
+
   /* 4. Celular, tema escuro: painel sem rolagem lateral */
   await cenario('celular', async () => {
     const p = await pagina(b, Object.assign({}, devices['iPhone 13'], { colorScheme: 'dark' }), erros);
     await p.goto(SIM + '#painel');
-    for (const pg of ['inicio', 'venda', 'retirada', 'caixa', 'relatorios']) {
+    for (const pg of ['inicio', 'venda', 'retirada', 'acervo', 'caixa', 'relatorios', 'config']) {
       await p.click(`[data-pagina="${pg}"].sis-nav__item`);
       prova('celular: ' + pg + ' sem rolagem lateral', (await p.evaluate(() => document.documentElement.scrollWidth - innerWidth)) === 0);
     }

@@ -1,0 +1,16 @@
+# Sistema do ateliê — regras da pasta do site (Hostinger usa LiteSpeed, que lê este arquivo).
+Options -Indexes
+DirectoryIndex index.html
+
+# Arquivos internos (começam com "_"), banco e cópias nunca são servidos.
+<FilesMatch "^(_.*|.*\.(sqlite|sqlite-wal|sqlite-shm|db|bak|json|md))$">
+  Require all denied
+</FilesMatch>
+
+<IfModule mod_headers.c>
+  Header always set X-Content-Type-Options "nosniff"
+  Header always set Referrer-Policy "strict-origin-when-cross-origin"
+</IfModule>
+
+# HTTPS: ligue "Forçar HTTPS" no hPanel (Segurança → SSL). Não fica aqui para
+# o site não parar de abrir enquanto o certificado ainda não foi emitido.

@@ -44,7 +44,7 @@
     });
     if (!faltando.length) return;
     var el = $('aviso-config');
-    el.textContent = 'Configuração pendente em config.js: ' + faltando.join(', ') +
+    el.textContent = 'Configuração pendente ' + (window.SISTEMA_RESERVA ? 'no painel (Configurações)' : 'em config.js') + ': ' + faltando.join(', ') +
       '. Os botões desses contatos ficam desativados até preencher.';
     el.hidden = false;
   }
