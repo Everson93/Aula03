@@ -41,10 +41,14 @@
     clientes: 'M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM2 21v-1a6 6 0 0 1 12 0v1M16 3.5a4 4 0 0 1 0 7.5M22 21v-1a6 6 0 0 0-4-5.7',
     acervo: 'M12 4a2 2 0 0 1 2 2c0 1.5-2 2-2 3.5M12 9.5L3 16h18zM3 16v2h18v-2',
     caixa: 'M3 7h18v12H3zM3 11h18M7 15h3',
-    privacidade: 'M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6zM9 12l2 2 4-4'
+    privacidade: 'M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6zM9 12l2 2 4-4',
+    config: 'M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM19 12l2-1-1-3-2 .5-1.5-1.5.5-2-3-1-1 2h-2l-1-2-3 1 .5 2L6 7.5 4 7 3 10l2 1v2l-2 1 1 3 2-.5 1.5 1.5-.5 2 3 1 1-2h2l1 2 3-1-.5-2 1.5-1.5 2 .5 1-3-2-1z'
   };
   var PAGINAS = [['inicio', 'Início'], ['lembretes', 'Lembretes'], ['venda', 'Nova venda'], ['orcamentos', 'Orçamentos'], ['retirada', 'Retirada'], ['provas', 'Provas'], ['espera', 'Lista de espera'], ['pedidos', 'Pedidos'], ['clientes', 'Clientes'],
-    ['acervo', 'Acervo'], ['caixa', 'Caixa'], ['relatorios', 'Relatórios'], ['privacidade', 'Privacidade']];
+    ['acervo', 'Acervo'], ['caixa', 'Caixa'], ['relatorios', 'Relatórios'], ['privacidade', 'Privacidade'], ['config', 'Configurações']];
+  // Sistema de verdade (sistema/painel.html): dia é o de hoje, quem atende é quem entrou com a senha.
+  var SISTEMA = !!LOJA.sistema;
+  var ARM = window.ARMAZEM || {};
 
   function $(id) { return document.getElementById(id); }
   function pode(acao) { return LOJA.pode(acao); }
@@ -89,25 +93,29 @@
       '<nav class="sis-nav">' + PAGINAS.map(function (p) {
         return '<button type="button" class="sis-nav__item" data-pagina="' + p[0] + '">' + icone(p[0]) + '<span>' + p[1] + '</span><span class="sis-nav__conta" id="sis-conta-' + p[0] + '" hidden></span></button>';
       }).join('') + '</nav>' +
-      '<div class="sis-menu__pe">' +
-        '<label for="sis-operador">Atendente</label>' +
-        '<select id="sis-operador">' + (C.operadores || []).map(function (o) { return '<option value="' + esc(o.nome) + '">' + esc(o.nome) + ' (' + (o.papel === 'dona' ? 'dona' : 'atendente') + ')</option>'; }).join('') + '</select>' +
-        '<button type="button" class="sis-link" id="sis-zerar">Recomeçar a simulação</button>' +
+      '<div class="sis-menu__pe">' + (SISTEMA
+        ? '<label>Quem está atendendo</label><strong id="sis-quem">' + esc(LOJA.operador()) + '</strong>' +
+          '<button type="button" class="sis-link" id="sis-senha">Trocar minha senha</button>' +
+          '<button type="button" class="sis-link" id="sis-sair">Sair</button>'
+        : '<label for="sis-operador">Atendente</label>' +
+          '<select id="sis-operador">' + (C.operadores || []).map(function (o) { return '<option value="' + esc(o.nome) + '">' + esc(o.nome) + ' (' + (o.papel === 'dona' ? 'dona' : 'atendente') + ')</option>'; }).join('') + '</select>' +
+          '<button type="button" class="sis-link" id="sis-zerar">Recomeçar a simulação</button>') +
       '</div>' +
     '</aside>' +
     '<div class="sis-area">' +
       '<header class="sis-topo">' +
         '<div class="sis-topo__titulo"><h1 id="sis-titulo">Início</h1><span id="sis-sub"></span></div>' +
         '<div class="sis-topo__dir">' +
+          (SISTEMA ? '<span class="sis-salvo" id="sis-salvo" role="status"></span>' :
           '<div class="sis-dia"><button type="button" class="pn-icone" id="sis-dia-ant" aria-label="Dia anterior">‹</button>' +
             '<input type="date" id="sis-dia" aria-label="Dia de trabalho">' +
-            '<button type="button" class="pn-icone" id="sis-dia-prox" aria-label="Próximo dia">›</button></div>' +
+            '<button type="button" class="pn-icone" id="sis-dia-prox" aria-label="Próximo dia">›</button></div>') +
           '<button type="button" class="sis-caixa" id="sis-caixa"></button>' +
         '</div>' +
       '</header>' +
       '<p class="sis-aviso" id="sis-aviso" hidden></p>' +
       '<main class="sis-conteudo" id="sis-conteudo"></main>' +
-      '<p class="sis-rodape">Simulação: tudo fica neste navegador. No sistema de verdade, cada atendente entra com login e senha.</p>' +
+      '<p class="sis-rodape">' + (SISTEMA ? 'Tudo é salvo no servidor da loja a cada ação. Se outro computador mexer ao mesmo tempo, a tela se atualiza sozinha.' : 'Simulação: tudo fica neste navegador. No sistema de verdade, cada atendente entra com login e senha.') + '</p>' +
     '</div>';
   document.body.appendChild(raiz);
 
@@ -120,7 +128,7 @@
 
   var pagina = 'inicio';
   function mostrar() {
-    var ativo = location.hash === '#painel';
+    var ativo = SISTEMA || location.hash === '#painel';
     document.body.classList.toggle('modo-painel', ativo);
     raiz.hidden = !ativo;
     if (ativo) { render(); window.scrollTo(0, 0); }
@@ -132,25 +140,32 @@
     if (b) irPara(b.dataset.pagina);
   });
   function irPara(p) { pagina = p; render(); $('sis-conteudo').scrollTop = 0; window.scrollTo(0, 0); }
-  $('sis-dia').addEventListener('change', function (e) { LOJA.definirDia(e.target.value); });
-  $('sis-dia-ant').addEventListener('click', function () { LOJA.definirDia(L.somarDias(dia(), -1)); });
-  $('sis-dia-prox').addEventListener('click', function () { LOJA.definirDia(L.somarDias(dia(), 1)); });
-  $('sis-operador').addEventListener('change', function (e) { LOJA.definirOperador(e.target.value); });
+  if (SISTEMA) {
+    $('sis-sair').addEventListener('click', function () { ARM.sair(); });
+    $('sis-senha').addEventListener('click', abrirTrocarSenha);
+    // O armazém avisa como está o envio ao servidor (salvando, salvo, sem conexão).
+    if (ARM.aoSalvar) ARM.aoSalvar(function (txt, ruim) { var el = $('sis-salvo'); el.textContent = txt; el.classList.toggle('sis-salvo--ruim', !!ruim); });
+  } else {
+    $('sis-dia').addEventListener('change', function (e) { LOJA.definirDia(e.target.value); });
+    $('sis-dia-ant').addEventListener('click', function () { LOJA.definirDia(L.somarDias(dia(), -1)); });
+    $('sis-dia-prox').addEventListener('click', function () { LOJA.definirDia(L.somarDias(dia(), 1)); });
+    $('sis-operador').addEventListener('change', function (e) { LOJA.definirOperador(e.target.value); });
+    $('sis-zerar').addEventListener('click', function () { LOJA.zerar(); carrinho = carrinhoNovo(); });
+  }
   $('sis-caixa').addEventListener('click', function () { irPara('caixa'); });
-  $('sis-zerar').addEventListener('click', function () { LOJA.zerar(); carrinho = carrinhoNovo(); });
   LOJA.aoMudar(function () {
     if (raiz.hidden) return;
     if (pagina === 'venda') { topo(); atualizarVenda(); } else render();
   });
 
   function topo() {
-    $('sis-dia').value = dia();
-    $('sis-operador').value = LOJA.operador();
+    if (!SISTEMA) { $('sis-dia').value = dia(); $('sis-operador').value = LOJA.operador(); }
     $('sis-titulo').textContent = PAGINAS.find(function (p) { return p[0] === pagina; })[1];
     $('sis-sub').textContent = L.dataComDia(dia());
     raiz.querySelectorAll('.sis-nav__item').forEach(function (b) {
       b.setAttribute('aria-current', b.dataset.pagina === pagina ? 'page' : 'false');
       if (b.dataset.pagina === 'relatorios') b.hidden = !pode('relatorios');
+      if (b.dataset.pagina === 'config') b.hidden = !pode('configurar');
     });
     var cx = LOJA.caixaAberto();
     var bc = $('sis-caixa');
@@ -166,7 +181,7 @@
       bc.innerHTML = '<span class="sis-luz"></span>Caixa fechado · abrir';
     }
     var rs = LOJA.todos();
-    contar('inicio', rs.filter(function (p) { return p.status === 'pendente'; }).length + rs.filter(function (p) { return visivel(p) === 'atrasada'; }).length);
+    contar('inicio', rs.filter(function (p) { return p.status === 'pendente'; }).length + rs.filter(function (p) { return visivel(p) === 'atrasada'; }).length + LOJA.avisos().length);
     contar('retirada', rs.filter(function (p) { return (p.status === 'confirmada' || p.status === 'pendente') && (p.itens || []).length && p.retirada <= dia(); }).length);
     contar('lembretes', LOJA.lembretes().filter(function (x) { return !x.enviado; }).length);
     contar('espera', LOJA.espera().filter(function (w) { return w.liberou && w.status === 'aguardando'; }).length);
@@ -193,6 +208,7 @@
     else if (pagina === 'clientes') { corpo.innerHTML = htmlClientes(); ligarBusca('sis-busca-cli', function (v) { buscaClientes = v; }); }
     else if (pagina === 'acervo') corpo.innerHTML = htmlAcervo();
     else if (pagina === 'caixa') { corpo.innerHTML = htmlCaixa(); ligarCaixa(); }
+    else if (pagina === 'config') { corpo.innerHTML = pode('configurar') ? htmlConfig() : '<div class="pn-vazio"><p>Configurações: só a dona.</p></div>'; ligarConfig(); }
     else corpo.innerHTML = htmlPrivacidade();
   }
   function ligarBusca(id, guardar) {
@@ -234,6 +250,10 @@
     else if (a === 'exportar-acervo') abrirExportarAcervo();
     else if (a === 'bloquear') abrirBloqueio(b.dataset.unidade, b.dataset.fantasia, b.dataset.tamanho);
     else if (a === 'liberar') LOJA.liberar(id);
+    else if (a === 'novo-produto') abrirProduto(null);
+    else if (a === 'editar-produto') abrirProduto(id);
+    else if (a === 'estoque-produto') abrirEstoque(id);
+    else if (a === 'dispensar-aviso') LOJA.dispensarAviso(id);
   }
   raiz.addEventListener('click', acionar);
   modal.addEventListener('click', acionar);
@@ -292,6 +312,12 @@
       tile('Recebido hoje', R$(recebido), '', cx ? 'no caixa aberto' : 'caixa fechado') + '</div>';
     if (cx && LOJA.caixaDeOutroDia()) html += '<div class="sis-alerta"><span>O caixa de ' + esc(L.dataBR(cx.abertoEm.dia)) + ' ainda está aberto. Confira e feche antes de receber hoje.</span>' + botao('ir', '', 'Fechar o caixa', true, ' data-pagina="caixa"') + '</div>';
     else if (!cx) html += '<div class="sis-alerta"><span>O caixa está fechado: sem ele não dá para receber sinal, saldo nem caução.</span>' + botao('ir', '', 'Abrir o caixa', true, ' data-pagina="caixa"') + '</div>';
+    LOJA.avisos().forEach(function (a) {
+      html += '<div class="sis-alerta sis-alerta--erro"><span>' + esc(a.texto) + '</span>' + botao('dispensar-aviso', a.id, 'Já avisei') + '</div>';
+    });
+    var baixo = LOJA.produtos().filter(function (x) { return x.ativo !== false && x.estoque <= (C.estoqueBaixo || 0); });
+    if (baixo.length && pode('acervo')) html += '<div class="sis-alerta sis-alerta--aviso"><span>Itens à venda acabando: ' + esc(baixo.map(function (x) { return x.nome + ' (' + x.estoque + ')'; }).join(', ')) + '.</span>' +
+      botao('ir', '', 'Ver no Acervo', false, ' data-pagina="acervo"') + '</div>';
     if (sols.length) html += '<div class="sis-alerta sis-alerta--aviso"><span>' + sols.length + ' pedido(s) de cliente sobre os dados dele, com prazo de resposta.</span>' + botao('ir', '', 'Ver em Privacidade', false, ' data-pagina="privacidade"') + '</div>';
 
     var pendLem = LOJA.lembretes().filter(function (x) { return !x.enviado; }).length;
@@ -332,7 +358,7 @@
    * ===================================================================== */
   function carrinhoNovo() {
     return { clienteId: '', buscaCliente: '', dataFesta: '', extras: 0, itens: [], complementos: [], desconto: '', motivoDesconto: '',
-      busca: '', fantasia: '', tamanho: '', recebe: 'sinal', deOrcamento: '' };
+      busca: '', fantasia: '', tamanho: '', recebe: 'sinal', deOrcamento: '', buscaProduto: '' };
   }
   var carrinho = carrinhoNovo();
 
@@ -367,6 +393,9 @@
           '<input type="search" id="pdv-busca" class="pn-busca" placeholder="Nome, código ou tema (noiva, JN03, junina)" autocomplete="off" value="' + esc(carrinho.busca) + '">' +
           '<div id="pdv-resultados" class="pn-resultados"></div><div id="pdv-escolha"></div>') +
         cartao('Complementos', 'Maquiagem e descartáveis são vendidos; os outros são alugados junto.', '<div id="pdv-complementos"></div>') +
+        cartao('Itens à venda', 'Produtos que a cliente leva e não devolve (chapéu, maquiagem, tiara). Dá para vender sem alugar nada.',
+          '<input type="search" id="pdv-busca-prod" class="pn-busca" placeholder="Buscar item (nome ou código V001)" autocomplete="off" value="' + esc(carrinho.buscaProduto) + '">' +
+          '<div id="pdv-produtos"></div>') +
       '</div>' +
       '<aside class="sis-pdv__resumo"><div class="sis-cartao sis-cupom">' +
         '<h2>Pedido' + (carrinho.deOrcamento ? ' <small class="sis-mudo">do orçamento ' + esc(carrinho.deOrcamento) + '</small>' : '') + '</h2><div id="pdv-itens"></div>' +
@@ -394,6 +423,7 @@
     $('pdv-orcar').addEventListener('click', salvarOrcamento);
     area.addEventListener('input', function (e) {
       if (e.target.id === 'pdv-busca-cli') { carrinho.buscaCliente = e.target.value; pintarCliente(true); }
+      if (e.target.id === 'pdv-busca-prod') { carrinho.buscaProduto = e.target.value; pintarProdutos(); }
     });
     area.addEventListener('click', function (e) {
       var t = e.target.closest('[data-pdv]');
@@ -416,6 +446,12 @@
         var at = carrinho.complementos.find(function (c) { return c.fantasia === k.fantasia && c.kitId === k.kitId; });
         if (a === 'comp-mais') { if (at) at.qtd++; else carrinho.complementos.push(Object.assign({ qtd: 1 }, k)); }
         else if (at) { at.qtd--; if (!at.qtd) carrinho.complementos.splice(carrinho.complementos.indexOf(at), 1); }
+        atualizarVenda();
+      } else if (a === 'prod-mais' || a === 'prod-menos') {
+        var pr = LOJA.produtoPorId(v);
+        var ja = carrinho.complementos.find(function (c) { return c.produtoId === v; });
+        if (a === 'prod-mais' && pr) { if (ja) ja.qtd = Math.min(pr.estoque, ja.qtd + 1); else if (pr.estoque > 0) carrinho.complementos.push({ produtoId: pr.id, nome: pr.nome, tipo: 'venda', preco: pr.preco, qtd: 1 }); }
+        else if (ja) { ja.qtd--; if (!ja.qtd) carrinho.complementos.splice(carrinho.complementos.indexOf(ja), 1); }
         atualizarVenda();
       }
     });
@@ -511,6 +547,8 @@
         '<button type="button" class="pn-icone" data-pdv="comp-mais" data-v="' + dados + '" aria-label="Pôr um"' + (podeMais ? '' : ' disabled') + '>+</button></td></tr>';
     }).join('') + '</tbody></table></div>';
 
+    pintarProdutos();
+
     // itens do cupom
     var conf = conflitos();
     $('pdv-itens').innerHTML = (carrinho.itens.length || carrinho.complementos.length) ? '<ul class="sis-cupom__itens">' +
@@ -524,6 +562,23 @@
         return '<li><span>' + esc(k.nome) + (k.qtd > 1 ? ' ×' + k.qtd : '') + '</span><span class="sis-num">' + R$(k.preco * k.qtd) + '</span><span></span></li>';
       }).join('') + '</ul>' : '<p class="pn-dica">Pedido vazio.</p>';
     atualizarTotais();
+  }
+
+  // Itens à venda (estado.produtos): + até o estoque; a conferência final é no errosCarrinho e no estado.
+  function pintarProdutos() {
+    var box = $('pdv-produtos');
+    if (!box) return;
+    var termo = L.normalizar(carrinho.buscaProduto || '');
+    var ativos = LOJA.produtos().filter(function (x) { return x.ativo !== false; });
+    var lista = ativos.filter(function (x) { return !termo || L.normalizar(x.nome + ' ' + x.id).indexOf(termo) !== -1; });
+    if (!ativos.length) { box.innerHTML = '<p class="pn-dica">Nenhum item à venda cadastrado.' + (pode('acervo') ? ' Cadastre em Acervo → Itens à venda.' : '') + '</p>'; return; }
+    box.innerHTML = lista.length ? '<div class="sis-tabela-rolagem"><table class="sis-tabela sis-tabela--compacta"><tbody>' + lista.slice(0, 12).map(function (x) {
+      var at = carrinho.complementos.find(function (c) { return c.produtoId === x.id; });
+      var qtd = at ? at.qtd : 0;
+      return '<tr><td>' + esc(x.nome) + ' <span class="pn-cod">' + x.id + '</span> <small class="sis-mudo">(' + (x.estoque ? x.estoque + ' em estoque' : 'esgotado') + ')</small></td><td class="sis-num">' + R$(x.preco) + '</td>' +
+        '<td class="sis-qtd"><button type="button" class="pn-icone" data-pdv="prod-menos" data-v="' + x.id + '" aria-label="Tirar um ' + esc(x.nome) + '">−</button><span>' + qtd + '</span>' +
+        '<button type="button" class="pn-icone" data-pdv="prod-mais" data-v="' + x.id + '" aria-label="Pôr um ' + esc(x.nome) + '"' + (qtd < x.estoque ? '' : ' disabled') + '>+</button></td></tr>';
+    }).join('') + '</tbody></table></div>' : '<p class="pn-dica">Nenhum item com esse nome.</p>';
   }
 
   function atualizarTotais() {
@@ -550,6 +605,7 @@
     if (carrinho.itens.length && !per) e.push('Escolha a data da festa.');
     if (conflitos().length) e.push('Tire as peças marcadas: não estão livres nessa data.');
     var aluguelAcess = carrinho.complementos.filter(function (k) { return k.tipo === 'aluguel'; });
+    L.faltaEstoque(carrinho.complementos, LOJA.produtos()).forEach(function (x) { e.push(x.nome + ': pediu ' + x.pede + ', há ' + x.tem + ' em estoque.'); });
     if (aluguelAcess.length && !carrinho.itens.length) e.push('Acessório de aluguel só vai junto com uma peça alugada: tire-o ou ponha a peça.');
     else if (per) aluguelAcess.forEach(function (k) {
       if (k.qtd > LOJA.kitLivres(k.fantasia, k.kitId, per)) e.push(k.nome + ': não há ' + k.qtd + ' livres nessa data.');
@@ -845,7 +901,7 @@
     return '<div class="pn-fotos">' + FOTOS.map(function (f) {
       return '<div class="pn-foto"><div class="pn-foto__img" id="' + pref + '-img-' + f[0] + '"><span>' + f[1] + '</span></div>' +
         '<label class="pn-foto__botao">Tirar foto<input type="file" accept="image/*" capture="environment" data-foto="' + f[0] + '"></label>' +
-        '<button type="button" class="sis-link" data-simular="' + f[0] + '">simular</button></div>';
+        (SISTEMA ? '' : '<button type="button" class="sis-link" data-simular="' + f[0] + '">simular</button>') + '</div>';
     }).join('') + '</div>';
   }
   function reduzir(src, cb, lado, qualidade) {
@@ -1334,10 +1390,58 @@
         '<table class="sis-tabela sis-tabela--compacta"><tbody>' + lis + '</tbody></table></details>';
     });
     var semFoto = FANTASIAS.filter(function (f) { return !(f.fotos || []).length; }).length;
-    return '<div class="sis-barra">' + (pode('acervo') ? botao('nova-fantasia', '', '+ Cadastrar fantasia', true) + botao('exportar-acervo', '', 'Exportar para o site (dados.js)') : '<span class="sis-mudo">Cadastrar e editar peças: só a dona.</span>') + '</div>' +
+    return '<div class="sis-barra">' + (pode('acervo') ? botao('nova-fantasia', '', '+ Cadastrar fantasia', true) + botao('novo-produto', '', '+ Item à venda') + (SISTEMA ? '' : botao('exportar-acervo', '', 'Exportar para o site (dados.js)')) : '<span class="sis-mudo">Cadastrar e editar peças: só a dona.</span>') + '</div>' +
+      (SISTEMA ? '<p class="pn-dica">O site público mostra o acervo daqui: o que você salvar aparece lá em seguida.</p>' : '') +
+      htmlProdutos() +
       (semFoto ? '<p class="pn-dica">' + semFoto + ' de ' + FANTASIAS.length + ' fantasias ainda sem foto real: no site aparecem com o cartão "foto ilustrativa". Toque em Editar para pôr as fotos.</p>' : '') +
       '<div class="pn-resumo">' + Object.keys(cont).map(function (k) { return tile(ESTADOS[k][0], cont[k], k === 'atrasada' && cont[k] ? 'erro' : ''); }).join('') + '</div>' +
       '<p class="pn-dica">Onde está cada peça física em ' + esc(L.dataComDia(d)) + '. Toque numa fantasia para ver as peças.</p>' + blocos.join('');
+  }
+
+  /* ---------- itens à venda (estado.produtos) ---------- */
+  function htmlProdutos() {
+    var ps = LOJA.produtos();
+    var corpo = ps.length ? '<div class="sis-tabela-rolagem"><table class="sis-tabela sis-tabela--compacta"><thead><tr><th>Código</th><th>Item</th><th class="sis-num">Preço</th><th class="sis-num">Estoque</th><th></th></tr></thead><tbody>' +
+      ps.map(function (x) {
+        var baixo = x.ativo !== false && x.estoque <= (C.estoqueBaixo || 0);
+        return '<tr><td class="pn-cod">' + x.id + '</td><td>' + esc(x.nome) + (x.ativo === false ? ' <span class="pn-status pn-status--neutro">fora de venda</span>' : '') + '</td>' +
+          '<td class="sis-num">' + R$(x.preco) + '</td><td class="sis-num' + (baixo ? ' pn-saida' : '') + '">' + x.estoque + '</td>' +
+          '<td class="sis-acoes">' + (pode('acervo') ? botao('estoque-produto', x.id, 'Entrada/saída') + botao('editar-produto', x.id, 'Editar') : '') + '</td></tr>';
+      }).join('') + '</tbody></table></div>' : '<div class="pn-vazio"><p>Nenhum item à venda. Cadastre o que a loja vende avulso: chapéu de palha, maquiagem, tiara, meia-calça.</p></div>';
+    return cartao('Itens à venda', 'Vendidos no balcão, junto com um aluguel ou sozinhos. A venda baixa o estoque; cancelar o pedido devolve.', corpo);
+  }
+  function abrirProduto(id) {
+    var orig = id ? LOJA.produtoPorId(id) : null;
+    abrirModal(orig ? 'Editar ' + esc(orig.nome) + ' · ' + orig.id : 'Novo item à venda',
+      '<div class="pn-campos"><label>Nome <input id="pr-nome" value="' + esc(orig ? orig.nome : '') + '" placeholder="Ex.: Chapéu de palha"></label>' +
+      '<label>Preço de venda (R$) <input id="pr-preco" inputmode="decimal" value="' + (orig ? campoValor(orig.preco) : '') + '"></label>' +
+      (orig ? '' : '<label>Quantidade em estoque <input id="pr-estoque" inputmode="numeric" value="0"></label>') + '</div>' +
+      (orig ? '<p class="pn-dica">Estoque atual: ' + orig.estoque + '. Para mudar, use Entrada/saída (fica registrado).</p>' : '') +
+      '<label class="pn-aceite"><input type="checkbox" id="pr-ativo"' + (!orig || orig.ativo !== false ? ' checked' : '') + '> À venda no balcão</label>' +
+      '<ul class="pn-erros" id="pr-erros" hidden></ul>',
+      '<button type="button" class="botao botao--leve" id="pr-voltar">Voltar</button><button type="button" class="botao botao--destaque" id="pr-ok">' + (orig ? 'Salvar' : 'Cadastrar') + '</button>');
+    $('pr-voltar').addEventListener('click', function () { modal.close(); });
+    $('pr-ok').addEventListener('click', function () {
+      var est = orig ? orig.estoque : Number($('pr-estoque').value.trim() === '' ? NaN : $('pr-estoque').value);
+      var r = LOJA.salvarProduto({ __novo: !orig, id: orig ? orig.id : '', nome: $('pr-nome').value, preco: lerValor($('pr-preco').value), estoque: est, ativo: $('pr-ativo').checked });
+      if (r.erros) { $('pr-erros').innerHTML = r.erros.map(function (x) { return '<li>' + esc(x) + '</li>'; }).join(''); $('pr-erros').hidden = false; return; }
+      modal.close();
+    });
+  }
+  function abrirEstoque(id) {
+    var x = LOJA.produtoPorId(id);
+    abrirModal('Estoque de ' + esc(x.nome), '<p>Agora há <strong>' + x.estoque + '</strong>.</p>' +
+      '<div class="pn-campos"><label>Movimento <select id="es-tipo"><option value="1">Entrada (chegou mercadoria)</option><option value="-1">Saída sem venda (quebra, uso)</option></select></label>' +
+      '<label>Quantidade <input id="es-qtd" inputmode="numeric" value="1"></label></div>' +
+      '<label class="pn-bloco">Motivo <input id="es-motivo" placeholder="Ex.: compra do fornecedor"></label><p class="pn-msg pn-msg--erro" id="es-erro" hidden></p>',
+      '<button type="button" class="botao botao--leve" id="es-voltar">Voltar</button><button type="button" class="botao botao--destaque" id="es-ok">Registrar</button>');
+    $('es-voltar').addEventListener('click', function () { modal.close(); });
+    $('es-ok').addEventListener('click', function () {
+      var n = Number($('es-qtd').value);
+      var r = Number.isInteger(n) && n > 0 ? LOJA.ajustarEstoque(id, n * Number($('es-tipo').value), $('es-motivo').value.trim()) : { erro: 'Quantidade inteira, maior que zero.' };
+      if (r.erro) { $('es-erro').textContent = r.erro; $('es-erro').hidden = false; return; }
+      modal.close();
+    });
   }
 
   function abrirBloqueio(unidade, fantasia, tamanho) {
@@ -1676,7 +1780,7 @@
           '<figcaption>' + (i === 0 ? '<b>Capa</b>' : '<button type="button" class="sis-link" data-capa="' + i + '">Usar como capa</button>') +
           ' <button type="button" class="sis-link" data-tirar-foto="' + i + '">Tirar</button></figcaption></figure>';
       }).join('') + (f.fotos.length < 4 ? '<label class="cad-foto cad-foto--nova">+ Adicionar fotos<input type="file" accept="image/*" multiple id="cad-arquivos"></label>' +
-        '<button type="button" class="sis-link cad-simular" id="cad-simular">simular uma foto</button>' : '');
+        (SISTEMA ? '' : '<button type="button" class="sis-link cad-simular" id="cad-simular">simular uma foto</button>') : '');
     }
     function htmlTams() {
       var opcoes = (f.publico === 'infantil' ? L.TAMANHOS_INFANTIS : ['PP', 'P', 'M', 'G', 'GG', 'XG']);
@@ -1909,6 +2013,98 @@
   }
 
   /* =====================================================================
+   * CONFIGURAÇÕES (dona): dados da loja; no sistema, equipe e cópia de segurança
+   * ===================================================================== */
+  var CAMPOS_CONFIG = [
+    ['whatsapp', 'WhatsApp da loja (com DDD)', 'Ex.: (91) 98888-7777', function () { return C.whatsappCentral; }],
+    ['endereco', 'Endereço', 'Rua, número, bairro', function () { return C.local.endereco; }],
+    ['cidade', 'Cidade', '', function () { return C.cidade; }],
+    ['uf', 'UF', 'PA', function () { return C.local.uf; }],
+    ['referencia', 'Ponto de referência', 'Ex.: em frente à praça', function () { return C.local.referencia; }],
+    ['instagram', 'Instagram', '@cantinhodaday', function () { return C.instagram; }],
+    ['chavePix', 'Chave Pix', 'CNPJ, e-mail, telefone ou aleatória', function () { return PAG.chavePix; }],
+    ['documento', 'CNPJ ou CPF (vai no contrato)', '', function () { return C.contrato.documento; }],
+    ['enderecoContrato', 'Endereço no contrato', 'Se for diferente do endereço da loja', function () { return C.contrato.endereco; }]
+  ];
+  function htmlConfig() {
+    var html = cartao('Dados da loja', 'Aparecem no site, nas mensagens de WhatsApp, no recibo e no contrato.' + (SISTEMA ? ' O site público é atualizado ao salvar.' : ''),
+      '<div class="pn-campos pn-campos--config">' + CAMPOS_CONFIG.map(function (c) {
+        var v = c[3](); v = v == null ? '' : String(v);
+        return '<label>' + c[1] + ' <input data-cfg="' + c[0] + '" value="' + esc(c[0] === 'whatsapp' ? formatarFone(v) : v) + '" placeholder="' + esc(c[2]) + '"></label>';
+      }).join('') + '</div><p class="pn-msg" id="cfg-msg" hidden></p>' +
+      '<button type="button" class="botao botao--destaque pn-botao" id="cfg-salvar">Salvar dados da loja</button>');
+    if (SISTEMA) {
+      html += cartao('Equipe', 'Cada pessoa entra com o próprio usuário; tudo o que ela faz fica registrado com o nome dela.', '<div id="cfg-equipe"><p class="pn-dica">Carregando…</p></div>',
+        '<button type="button" class="botao botao--leve pn-botao" id="cfg-nova-pessoa">+ Pessoa</button>');
+      html += cartao('Cópia de segurança', 'Baixe uma cópia de tudo (pedidos, clientes, caixa, acervo) e guarde fora do servidor, pelo menos uma vez por semana.',
+        '<a class="botao botao--leve pn-botao" href="' + esc(ARM.urlBackup || '#') + '" download>Baixar cópia de segurança</a>' +
+        '<p class="pn-dica">A cópia tem dados pessoais dos clientes: guarde num lugar com senha.</p>');
+    }
+    return html;
+  }
+  function ligarConfig() {
+    var bs = $('cfg-salvar');
+    if (!bs) return;
+    bs.addEventListener('click', function () {
+      var a = {};
+      raiz.querySelectorAll('[data-cfg]').forEach(function (i) { a[i.dataset.cfg] = i.value; });
+      var r = LOJA.salvarConfigLoja(a);
+      var m = $('cfg-msg');
+      if (r && r.erro) { m.textContent = r.erro; m.className = 'pn-msg pn-msg--erro'; m.hidden = false; return; }
+      render();
+      m = $('cfg-msg'); m.textContent = 'Dados salvos.'; m.className = 'pn-msg pn-msg--ok'; m.hidden = false;
+    });
+    if (!SISTEMA) return;
+    pintarEquipe();
+    $('cfg-nova-pessoa').addEventListener('click', function () { abrirPessoa(null); });
+  }
+  function pintarEquipe() {
+    ARM.equipe_listar().then(function (lista) {
+      var box = $('cfg-equipe');
+      if (!box) return;
+      box.innerHTML = '<div class="sis-tabela-rolagem"><table class="sis-tabela sis-tabela--compacta"><thead><tr><th>Nome</th><th>Usuário</th><th>Papel</th><th>Situação</th><th></th></tr></thead><tbody>' +
+        lista.map(function (u) {
+          return '<tr><td>' + esc(u.nome) + '</td><td class="pn-cod">' + esc(u.usuario) + '</td><td>' + (u.papel === 'dona' ? 'dona' : 'atendente') + '</td>' +
+            '<td>' + (u.ativo ? '<span class="pn-status pn-status--ok">Ativo</span>' : '<span class="pn-status pn-status--neutro">Sem acesso</span>') + '</td>' +
+            '<td class="sis-acoes"><button type="button" class="botao botao--leve pn-botao" data-pessoa="' + u.id + '">Editar</button></td></tr>';
+        }).join('') + '</tbody></table></div>';
+      box.querySelectorAll('[data-pessoa]').forEach(function (b) {
+        b.addEventListener('click', function () { abrirPessoa(lista.find(function (u) { return String(u.id) === b.dataset.pessoa; })); });
+      });
+    }, function (e) { var box = $('cfg-equipe'); if (box) box.innerHTML = '<p class="pn-msg pn-msg--erro">' + esc(e.message) + '</p>'; });
+  }
+  function abrirPessoa(u) {
+    abrirModal(u ? 'Editar ' + esc(u.nome) : 'Nova pessoa na equipe',
+      '<div class="pn-campos"><label>Nome <input id="eq-nome" value="' + esc(u ? u.nome : '') + '"></label>' +
+      '<label>Usuário (para entrar) <input id="eq-usuario" autocapitalize="none" value="' + esc(u ? u.usuario : '') + '"' + (u ? ' disabled' : '') + '></label>' +
+      '<label>Papel <select id="eq-papel"><option value="atendente">Atendente</option><option value="dona"' + (u && u.papel === 'dona' ? ' selected' : '') + '>Dona (tudo)</option></select></label></div>' +
+      '<label class="pn-bloco">' + (u ? 'Nova senha (deixe vazio para manter)' : 'Senha inicial') + ' <input id="eq-senha" type="password" autocomplete="new-password"></label>' +
+      '<p class="pn-dica">Senha com pelo menos 8 caracteres. Passe para a pessoa pessoalmente, não por mensagem.</p>' +
+      (u ? '<label class="pn-aceite"><input type="checkbox" id="eq-ativo"' + (u.ativo ? ' checked' : '') + '> Pode entrar no sistema</label>' : '') +
+      '<p class="pn-msg pn-msg--erro" id="eq-erro" hidden></p>',
+      '<button type="button" class="botao botao--leve" id="eq-voltar">Voltar</button><button type="button" class="botao botao--destaque" id="eq-ok">Salvar</button>');
+    $('eq-voltar').addEventListener('click', function () { modal.close(); });
+    $('eq-ok').addEventListener('click', function () {
+      var d = { id: u ? u.id : null, nome: $('eq-nome').value.trim(), usuario: $('eq-usuario').value.trim(), papel: $('eq-papel').value, senha: $('eq-senha').value, ativo: u ? $('eq-ativo').checked : true };
+      ARM.equipe_salvar(d).then(function () { modal.close(); pintarEquipe(); },
+        function (e) { $('eq-erro').textContent = e.message; $('eq-erro').hidden = false; });
+    });
+  }
+  function abrirTrocarSenha() {
+    abrirModal('Trocar minha senha',
+      '<label class="pn-bloco">Senha atual <input id="ts-atual" type="password" autocomplete="current-password"></label>' +
+      '<label class="pn-bloco">Nova senha (8 caracteres ou mais) <input id="ts-nova" type="password" autocomplete="new-password"></label>' +
+      '<label class="pn-bloco">Repita a nova senha <input id="ts-nova2" type="password" autocomplete="new-password"></label><p class="pn-msg pn-msg--erro" id="ts-erro" hidden></p>',
+      '<button type="button" class="botao botao--leve" id="ts-voltar">Voltar</button><button type="button" class="botao botao--destaque" id="ts-ok">Trocar</button>');
+    $('ts-voltar').addEventListener('click', function () { modal.close(); });
+    $('ts-ok').addEventListener('click', function () {
+      var erro = function (t) { $('ts-erro').textContent = t; $('ts-erro').hidden = false; };
+      if ($('ts-nova').value !== $('ts-nova2').value) return erro('As duas novas senhas não são iguais.');
+      ARM.trocarSenha($('ts-atual').value, $('ts-nova').value).then(function () { modal.close(); }, function (e) { erro(e.message); });
+    });
+  }
+
+  /* =====================================================================
    * PRIVACIDADE (LGPD)
    * ===================================================================== */
   function htmlPrivacidade() {
@@ -1945,7 +2141,7 @@
           (fotos.length ? (pode('apagarFotos') ? '<button type="button" class="botao botao--leve pn-botao" id="pv-fotos">Apagar essas fotos</button>' : SO_DONA) : '') + '</p>' +
         '<p>Clientes sem locação há mais de ' + C.lgpd.retencaoCadastroAnos + ' anos: <strong>' + vencidos.length + '</strong>. ' +
           (vencidos.length ? vencidos.slice(0, 5).map(function (c) { return '<button type="button" class="sis-link" data-acao="cliente" data-id="' + c.id + '">' + esc(c.nome) + '</button>'; }).join(', ') : '') + '</p>' +
-        '<p class="pn-dica">Dica para testar: avance o dia de trabalho para depois de 2032 e os clientes de exemplo aparecem aqui.</p>') +
+        (SISTEMA ? '' : '<p class="pn-dica">Dica para testar: avance o dia de trabalho para depois de 2032 e os clientes de exemplo aparecem aqui.</p>')) +
       cartao('Aviso de privacidade para o cliente', 'É o texto mostrado no cadastro. Mude em config.js (lgpd) e troque a versão quando o texto mudar.', AVISO()) +
       cartao('Segurança', '', '<ul class="sis-lista"><li>CPF mascarado em listas; ver o número completo fica registrado no histórico do cliente.</li>' +
         '<li>Cada ação registra o atendente; no sistema de verdade, cada um entra com o próprio login.</li>' +

@@ -65,15 +65,15 @@ const texto = async (p, sel) => ((await p.textContent(sel)) || '').replace(/\s+/
   await cenario('reserva no site → retirada', async () => {
     const p = await pagina(b, {}, erros);
     await p.goto(SIM);
-    await p.fill('#busca-data', '2026-11-21'); await p.locator('#busca-data').dispatchEvent('change');
+    await p.fill('#busca-data', '2027-11-20'); await p.locator('#busca-data').dispatchEvent('change');
     await p.locator('.cartao[data-id="JN05"]').click();
     await p.locator('.tam:not(.tam--esgotado) input + span').first().click();
     await p.click('#botao-reservar');
     prova('sim: reserva do site vira pedido aguardando sinal', (await texto(p, '#sim-confirmar-texto')).includes('Pedido P0001'));
     const msg = await texto(p, '#sim-whats-texto');
-    prova('sim: mensagem do WhatsApp com retirada e devolução', msg.includes('Retirada: sex, 20/11/2026') && msg.includes('Devolução: seg, 23/11/2026'), msg);
+    prova('sim: mensagem do WhatsApp com retirada e devolução', msg.includes('Retirada: sex, 19/11/2027') && msg.includes('Devolução: seg, 22/11/2027'), msg);
     await p.click('#sim-ir-painel');
-    await p.evaluate(() => { window.SIM_LOJA.definirDia('2026-11-20'); window.SIM_LOJA.abrirCaixa(100); });
+    await p.evaluate(() => { window.SIM_LOJA.definirDia('2027-11-19'); window.SIM_LOJA.abrirCaixa(100); });
     await p.click('[data-pagina="retirada"].sis-nav__item');
     await p.fill('#sis-busca-ret', 'P0001');
     await p.locator('[data-acao="retirar"][data-id="P0001"]').click();

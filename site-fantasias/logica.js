@@ -699,6 +699,72 @@
       'window.FANTASIAS = ' + JSON.stringify(limpa, null, 2) + ';\n';
   }
 
+  /* ---------- itens à venda (maquiagem, chapéu, meia-calça...) ----------
+   * Peça que a loja vende, com estoque próprio, sem ligação com uma fantasia.
+   * Produto: { id: 'V001', nome, preco (reais), estoque (inteiro ≥ 0), ativo }.
+   * No pedido, entra como complemento de venda: { produtoId, nome, tipo: 'venda', preco, qtd }. */
+  function proximoCodigoProduto(produtos) {
+    var maior = (produtos || []).reduce(function (m, p) {
+      var r = /^V(\d+)$/.exec(p.id || '');
+      return r ? Math.max(m, Number(r[1])) : m;
+    }, 0);
+    return 'V' + ('00' + (maior + 1)).slice(-3);
+  }
+  function validarProduto(p, existentes) {
+    var e = [];
+    var outros = p.__novo ? (existentes || []) : (existentes || []).filter(function (x) { return x.id !== p.id; });
+    if (!/^V\d{3,4}$/.test(p.id || '')) e.push('Código no formato V001.');
+    else if (p.__novo && (existentes || []).some(function (x) { return x.id === p.id; })) e.push('Já existe item com o código ' + p.id + '.');
+    if (String(p.nome || '').trim().length < 2) e.push('Nome do item.');
+    else if (outros.some(function (x) { return normalizar(x.nome) === normalizar(p.nome); })) e.push('Já existe item com esse nome.');
+    if (!(centavos(p.preco) > 0)) e.push('Preço de venda maior que zero.');
+    if (!(Number.isInteger(p.estoque) && p.estoque >= 0)) e.push('Estoque: número inteiro, zero ou mais.');
+    return e;
+  }
+  // Itens que o pedido leva a mais do que há na prateleira (item fora de venda conta como zero).
+  function faltaEstoque(complementos, produtos) {
+    var pede = {};
+    (complementos || []).forEach(function (k) { if (k.produtoId) pede[k.produtoId] = (pede[k.produtoId] || 0) + (k.qtd || 1); });
+    return Object.keys(pede).map(function (id) {
+      var p = (produtos || []).find(function (x) { return x.id === id; });
+      return { produtoId: id, nome: p ? p.nome : id, pede: pede[id], tem: p && p.ativo !== false ? p.estoque : 0 };
+    }).filter(function (x) { return x.pede > x.tem; });
+  }
+  /* Estoque depois do pedido: sinal -1 baixa (venda), +1 devolve (cancelamento).
+   * Devolve uma lista nova; a recebida não muda. */
+  function movimentarEstoque(produtos, complementos, sinal) {
+    var delta = {};
+    (complementos || []).forEach(function (k) { if (k.produtoId) delta[k.produtoId] = (delta[k.produtoId] || 0) + (k.qtd || 1) * sinal; });
+    return (produtos || []).map(function (p) {
+      return delta[p.id] ? Object.assign({}, p, { estoque: Math.max(0, p.estoque + delta[p.id]) }) : p;
+    });
+  }
+
+  /* ---------- dados da loja ajustados no sistema ----------
+   * A dona preenche no painel (Configurações) o que antes ficava no config.js:
+   * WhatsApp, endereço, chave Pix, CNPJ. O ajuste vale por cima do config.js,
+   * no painel e no site. Campo ausente não mexe; campo vazio apaga. */
+  var CAMPOS_LOJA = ['whatsapp', 'endereco', 'cidade', 'uf', 'referencia', 'instagram', 'chavePix', 'documento', 'enderecoContrato'];
+  function aplicarConfigLoja(config, ajustes) {
+    var a = ajustes || {};
+    function tem(k) { return typeof a[k] === 'string'; }
+    if (tem('whatsapp')) {
+      var w = normalizarWhatsApp(a.whatsapp);
+      config.whatsappCentral = w;
+      Object.keys(config.lojas || {}).forEach(function (k) { config.lojas[k].whatsapp = w; });
+    }
+    config.local = config.local || {};
+    ['endereco', 'cidade', 'uf', 'referencia'].forEach(function (k) { if (tem(k)) config.local[k] = a[k].trim(); });
+    if (tem('cidade') && a.cidade.trim()) config.cidade = a.cidade.trim();
+    if (tem('uf')) config.local.uf = a.uf.trim().toUpperCase();
+    if (tem('instagram')) config.instagram = a.instagram.trim();
+    if (tem('chavePix')) { config.pagamentos = config.pagamentos || {}; config.pagamentos.chavePix = a.chavePix.trim(); }
+    config.contrato = config.contrato || {};
+    if (tem('documento')) config.contrato.documento = a.documento.trim();
+    if (tem('enderecoContrato')) config.contrato.endereco = a.enderecoContrato.trim();
+    return config;
+  }
+
   function normalizar(texto) {
     return String(texto || '')
       .normalize('NFD')
@@ -859,6 +925,12 @@
     nomeMes: nomeMes,
     lembretesDoDia: lembretesDoDia,
     papelDe: papelDe,
+    proximoCodigoProduto: proximoCodigoProduto,
+    validarProduto: validarProduto,
+    faltaEstoque: faltaEstoque,
+    movimentarEstoque: movimentarEstoque,
+    CAMPOS_LOJA: CAMPOS_LOJA,
+    aplicarConfigLoja: aplicarConfigLoja,
     pode: pode,
     percentualDesconto: percentualDesconto,
     textoOrcamento: textoOrcamento,

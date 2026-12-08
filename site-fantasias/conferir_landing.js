@@ -812,6 +812,153 @@ prova('agenda.js do site não tem reserva de exemplo', AGENDA.every(r => !r.simu
   prova('recomeçar apaga pedidos, clientes e caixas criados', !S.porId(b.id) && !S.clientePorId(cli.id) && !S.caixas().length);
 }
 
+/* ---------- itens à venda, dados da loja, reservas do site (regras puras) ---------- */
+{
+  prova('código do item: primeiro é V001', L.proximoCodigoProduto([]) === 'V001');
+  prova('código do item: segue o maior, ignora código fora do padrão', L.proximoCodigoProduto([{ id: 'V002' }, { id: 'V010' }, { id: 'X99' }]) === 'V011');
+  const base = [{ id: 'V001', nome: 'Chapéu de palha', preco: 15, estoque: 3, ativo: true }];
+  prova('item válido passa', L.validarProduto({ __novo: true, id: 'V002', nome: 'Tiara', preco: 12.5, estoque: 0 }, base).length === 0);
+  const errosP = L.validarProduto({ __novo: true, id: 'V001', nome: 'chapeu de PALHA', preco: 0, estoque: 1.5 }, base);
+  prova('item: código repetido, nome repetido (sem acento/caixa), preço zero e estoque quebrado barram',
+    errosP.length === 4 && errosP.some(e => e.includes('código')) && errosP.some(e => e.includes('nome')) && errosP.some(e => e.includes('Preço')) && errosP.some(e => e.includes('Estoque')), errosP);
+  prova('item: editar o próprio item não acusa nome repetido', L.validarProduto({ id: 'V001', nome: 'Chapéu de palha', preco: 15, estoque: 3 }, base).length === 0);
+  prova('item: estoque negativo barra', L.validarProduto({ __novo: true, id: 'V003', nome: 'Meia', preco: 5, estoque: -1 }, base).length === 1);
+  prova('item: código fora do padrão barra', L.validarProduto({ __novo: true, id: 'X1', nome: 'Meia', preco: 5, estoque: 1 }, base).length === 1);
+
+  const prods = [{ id: 'V001', nome: 'Chapéu', preco: 15, estoque: 3, ativo: true }, { id: 'V002', nome: 'Tiara', preco: 12, estoque: 5, ativo: false }];
+  const comps = [{ produtoId: 'V001', nome: 'Chapéu', preco: 15, qtd: 2 }, { produtoId: 'V001', nome: 'Chapéu', preco: 15, qtd: 2 }, { fantasia: 'JN05', kitId: 'x', nome: 'Kit', preco: 8, qtd: 9 }];
+  const falta = L.faltaEstoque(comps, prods);
+  prova('estoque: soma linhas repetidas do mesmo item (2+2 > 3)', falta.length === 1 && falta[0].pede === 4 && falta[0].tem === 3, falta);
+  prova('estoque: complemento de fantasia não entra na conta', L.faltaEstoque([comps[2]], prods).length === 0);
+  prova('estoque: item fora de venda conta como zero', (L.faltaEstoque([{ produtoId: 'V002', qtd: 1 }], prods)[0] || {}).tem === 0);
+  prova('estoque: item que não existe mais conta como zero', (L.faltaEstoque([{ produtoId: 'V999', nome: 'Sumiu', qtd: 1 }], prods)[0] || {}).tem === 0);
+  prova('estoque: dentro do estoque não falta', L.faltaEstoque([{ produtoId: 'V001', qtd: 3 }], prods).length === 0);
+  const baixou = L.movimentarEstoque(prods, [{ produtoId: 'V001', qtd: 2 }], -1);
+  prova('estoque: venda baixa e não mexe na lista recebida', baixou[0].estoque === 1 && prods[0].estoque === 3 && baixou[1] === prods[1]);
+  prova('estoque: cancelar devolve', L.movimentarEstoque(baixou, [{ produtoId: 'V001', qtd: 2 }], 1)[0].estoque === 3);
+  prova('estoque: nunca fica negativo', L.movimentarEstoque(prods, [{ produtoId: 'V001', qtd: 9 }], -1)[0].estoque === 0);
+
+  const cfg = { cidade: 'sua cidade', whatsappCentral: '', lojas: { a: { whatsapp: '' }, b: { whatsapp: '' } }, local: { endereco: 'velho', uf: '' }, pagamentos: { chavePix: '' }, contrato: { documento: '', endereco: '' }, instagram: '' };
+  L.aplicarConfigLoja(cfg, { whatsapp: '(91) 98888-7777', cidade: ' Belém ', uf: 'pa', chavePix: ' chave@x.com ', documento: '12.345.678/0001-90', enderecoContrato: 'Rua B, 2', instagram: '@loja' });
+  prova('dados da loja: WhatsApp normalizado vai para o central e para todas as lojas', cfg.whatsappCentral === '5591988887777' && cfg.lojas.a.whatsapp === '5591988887777' && cfg.lojas.b.whatsapp === '5591988887777');
+  prova('dados da loja: cidade no site e no endereço, UF em maiúsculas', cfg.cidade === 'Belém' && cfg.local.cidade === 'Belém' && cfg.local.uf === 'PA');
+  prova('dados da loja: Pix, CNPJ, endereço do contrato e Instagram', cfg.pagamentos.chavePix === 'chave@x.com' && cfg.contrato.documento === '12.345.678/0001-90' && cfg.contrato.endereco === 'Rua B, 2' && cfg.instagram === '@loja');
+  prova('dados da loja: campo ausente não mexe', cfg.local.endereco === 'velho');
+  L.aplicarConfigLoja(cfg, { endereco: '' });
+  prova('dados da loja: campo vazio apaga', cfg.local.endereco === '');
+  prova('dados da loja: todos os campos do painel são aplicados', L.CAMPOS_LOJA.length === 9);
+}
+
+/* ---------- itens à venda, dados da loja e reservas do site no estado ---------- */
+{
+  const guardado = {};
+  const jan = { Logica: L, localStorage: { getItem: k => (k in guardado ? guardado[k] : null), setItem: (k, v) => { guardado[k] = String(v); } } };
+  const ctxE = vm.createContext({ window: jan, localStorage: jan.localStorage, setInterval: () => 0, Date, JSON, Math });
+  for (const f of ['config.js', 'dados.js', 'simulacao/agenda_exemplo.js', 'simulacao/estado.js']) {
+    vm.runInContext(fs.readFileSync(path.join(__dirname, f), 'utf8'), ctxE, { filename: f });
+  }
+  const S = jan.SIM_LOJA;
+  S.definirDia('2027-03-10'); S.abrirCaixa(0);
+  const v1 = S.salvarProduto({ __novo: true, nome: 'Chapéu de palha', preco: 15, estoque: 3 });
+  prova('estado: item cadastrado com código automático', v1.id === 'V001' && S.produtos().length === 1);
+  prova('estado: item com erro não entra', !!S.salvarProduto({ __novo: true, nome: 'Chapéu de Palha', preco: 15, estoque: 1 }).erros && S.produtos().length === 1);
+  const vendaSo = S.criarPedidoBalcao({ clienteId: '', periodo: null, itens: [], complementos: [{ produtoId: 'V001', nome: 'Chapéu de palha', tipo: 'venda', preco: 15, qtd: 2 }], desconto: { valor: 0 }, linhas: [{ forma: 'dinheiro', valor: 30, entregue: 30 }] });
+  prova('estado: venda só de item, sem cliente, fecha na hora e baixa o estoque', vendaSo.status === 'concluida' && vendaSo.valores.total === 30 && S.produtoPorId('V001').estoque === 1);
+  let erroEst = '';
+  try { S.criarPedidoBalcao({ clienteId: '', periodo: null, itens: [], complementos: [{ produtoId: 'V001', nome: 'Chapéu de palha', tipo: 'venda', preco: 15, qtd: 2 }], desconto: { valor: 0 }, linhas: [{ forma: 'dinheiro', valor: 30, entregue: 30 }] }); } catch (e) { erroEst = e.message; }
+  prova('estado: vender mais do que há é barrado no estado, não só na tela', erroEst.indexOf('Estoque insuficiente') === 0 && S.produtoPorId('V001').estoque === 1, erroEst);
+  const perV = L.periodoAluguel('2027-03-20', S.dia(), 0, jan.CONFIG.lojas.neia);
+  const comAluguel = S.criarPedidoBalcao({ clienteId: 'CE001', periodo: perV, itens: [{ fantasia: 'JN05', tamanho: 'M', unidade: 'JN05-M-1', preco: 95, diaExtra: 25, caucao: 60 }],
+    complementos: [{ produtoId: 'V001', nome: 'Chapéu de palha', tipo: 'venda', preco: 15, qtd: 1 }], desconto: { valor: 0 }, recebe: 'sinal', linhas: [{ forma: 'pix', valor: 33, confirmado: true }] });
+  prova('estado: item vendido junto com aluguel entra no total e baixa o estoque', comAluguel.valores.total === 110 && S.produtoPorId('V001').estoque === 0);
+  S.cancelar(comAluguel.id, {});
+  prova('estado: cancelar o pedido devolve o item à prateleira', S.produtoPorId('V001').estoque === 1);
+  S.cancelar(vendaSo.id, {});
+  prova('estado: venda já entregue (concluída) não volta ao estoque ao cancelar', S.produtoPorId('V001').estoque === 1);
+  prova('estado: entrada de mercadoria', S.ajustarEstoque('V001', 4, 'compra').estoque === 5);
+  prova('estado: saída que deixaria negativo é barrada', !!S.ajustarEstoque('V001', -9, 'quebra').erro && S.produtoPorId('V001').estoque === 5);
+  prova('estado: ajuste de estoque fica no histórico', S.acervoLog().some(x => x.acao.includes('Entrada de 4') && x.quem === 'Néia'));
+  S.definirOperador('Atendente');
+  let negado = '';
+  try { S.salvarProduto({ __novo: true, nome: 'Tiara', preco: 10, estoque: 1 }); } catch (e) { negado = e.message; }
+  let negadoCfg = '';
+  try { S.salvarConfigLoja({ chavePix: 'x' }); } catch (e) { negadoCfg = e.message; }
+  prova('estado: atendente não cadastra item nem muda dados da loja', !!negado && !!negadoCfg && S.produtos().length === 1);
+  S.definirOperador('Néia');
+  prova('estado: WhatsApp inválido nos dados da loja é recusado', !!S.salvarConfigLoja({ whatsapp: '123' }).erro);
+  S.salvarConfigLoja({ whatsapp: '(91) 98888-7777', chavePix: 'pix@loja.com', cidade: 'Belém' });
+  prova('estado: dados da loja valem na hora (CONFIG) e ficam guardados', jan.CONFIG.whatsappCentral === '5591988887777' && jan.CONFIG.pagamentos.chavePix === 'pix@loja.com' && S.configLoja().cidade === 'Belém');
+  prova('estado: vitrine para o site leva acervo, agenda sem nomes e ajustes', (() => {
+    const v = S.vitrine();
+    return v.fantasias.length === 34 && v.agenda.length > 0 && v.agenda.every(r => !('cliente' in r) && !('clienteId' in r) && !('nome' in r)) && v.ajustes.cidade === 'Belém' && v.reservaSiteMinutos === 240;
+  })());
+
+  // reservas que chegaram pelo site (fila do servidor)
+  const fJ = jan.FANTASIAS.find(f => f.id === 'JN05');
+  const lojaN = jan.CONFIG.lojas.neia;
+  const livresNa = (festa, t) => L.disponibilidade(fJ, S.vitrine().agenda, L.periodoAluguel(festa, S.dia(), 0, lojaN), 1)[t].livres;
+  const festa = '2027-03-27';
+  const ocupadas = livresNa(festa, 'P');
+  const kitId = (fJ.kit || [])[0] && fJ.kit[0].id;
+  // try: um complemento desconhecido não pode derrubar a importação (vira FALHA, não CRASH)
+  let feitas = [];
+  try { feitas = S.importarReservas([
+    { id: 1, codigo: 'S-AB12', criadoEm: Date.now(), fantasia: 'JN05', tamanho: 'P', unidade: ocupadas[0], dataFesta: festa, diasExtras: 0, kit: kitId ? [kitId, 'inventado'] : ['inventado'], total: 1, sinal: 1 },
+    { id: 2, codigo: 'S-CD34', criadoEm: Date.now(), fantasia: 'NAOEXISTE', tamanho: 'P', unidade: 'x', dataFesta: festa, diasExtras: 0, kit: [] }
+  ]); } catch (e) { prova('reserva do site: importar não quebra com dado estranho', false, e.message); }
+  const imp = S.todos().find(p => p.codigoSite === 'S-AB12');
+  const esperado = L.calcularOrcamento(fJ, kitId ? [kitId] : [], lojaN.sinal, 0);
+  prova('reserva do site: as duas saem da fila (a que não serve vira aviso)', feitas.join(',') === '1,2');
+  prova('reserva do site: vira pedido aguardando sinal, com valores recalculados (ignora o total que veio do site)', imp && imp.status === 'pendente' && imp.valores.total === esperado.total && imp.valores.sinal === esperado.sinal, imp && imp.valores);
+  prova('reserva do site: complemento inventado é descartado', imp && !(imp.kit || []).includes('inventado') && !(imp.complementos || []).some(k => k.kitId === 'inventado'));
+  prova('reserva do site: fantasia que não existe vira aviso para a loja', S.avisos().some(a => a.codigo === 'S-CD34'));
+  // mesma peça pedida de novo: pega outra livre; sem nenhuma, aviso
+  const restantes = livresNa(festa, 'P');
+  S.importarReservas(restantes.map((u, i) => ({ id: 10 + i, codigo: 'S-X' + i, criadoEm: Date.now(), fantasia: 'JN05', tamanho: 'P', unidade: ocupadas[0], dataFesta: festa, diasExtras: 0, kit: [] })));
+  const doSite = S.todos().filter(p => /^S-X/.test(p.codigoSite || ''));
+  prova('reserva do site: peça já tomada é trocada por outra livre do mesmo tamanho', doSite.length === restantes.length && new Set(doSite.map(p => p.itens[0].unidade)).size === restantes.length && livresNa(festa, 'P').length === 0);
+  S.importarReservas([{ id: 99, codigo: 'S-ZZ99', criadoEm: Date.now(), fantasia: 'JN05', tamanho: 'P', unidade: ocupadas[0], dataFesta: festa, diasExtras: 0, kit: [] }]);
+  prova('reserva do site: sem peça livre não cria pedido, avisa a loja', !S.todos().some(p => p.codigoSite === 'S-ZZ99') && S.avisos().some(a => a.codigo === 'S-ZZ99'));
+  S.importarReservas([{ id: 100, codigo: 'S-PAS1', criadoEm: Date.now(), fantasia: 'JN05', tamanho: 'M', unidade: 'JN05-M-1', dataFesta: '2027-03-01', diasExtras: 0, kit: [] }]);
+  prova('reserva do site: data que já passou vira aviso', S.avisos().some(a => a.codigo === 'S-PAS1'));
+  let quebrou = '';
+  try { S.importarReservas([{ id: 200, codigo: 'S-ERR1', criadoEm: Date.now(), fantasia: 'JN05', tamanho: 'M', unidade: 'JN05-M-1', dataFesta: '2027-04-10', diasExtras: 0, kit: 'nao-e-lista' },
+    { id: 201, codigo: 'S-OK01', criadoEm: Date.now(), fantasia: 'JN05', tamanho: 'M', unidade: 'JN05-M-1', dataFesta: '2027-04-10', diasExtras: 0, kit: [] }]); } catch (e) { quebrou = e.message; }
+  prova('reserva do site: uma reserva com dado estranho vira aviso e não trava as outras', !quebrou && S.avisos().some(a => a.codigo === 'S-ERR1') && S.todos().some(p => p.codigoSite === 'S-OK01'), quebrou);
+  const nAv = S.avisos().length;
+  S.dispensarAviso(S.avisos()[0].id);
+  prova('aviso dispensado sai da lista', S.avisos().length === nAv - 1);
+}
+
+/* ---------- estado no modo sistema (armazém do servidor) ---------- */
+{
+  const salvos = [];
+  const salvo = { dia: '2020-01-01', operador: 'Outro', pedidos: [], clientes: [], acervo: { T01: { id: 'T01', nome: 'Teste', temas: ['junina'], genero: 'feminino', publico: 'adulto', loja: 'neia', preco: 90, diaExtra: 20, caucao: 50, reposicao: 200, tamanhos: { M: [1, 2, 3, 4] }, estoque: { M: 1 }, kit: [], inclui: [], fotos: [], cor: '#000', descricao: '' } }, config: { cidade: 'Belém' }, seq: { P: 7 } };
+  const jan = { Logica: L, ARMAZEM: { sistema: true, usuario: { nome: 'Daiane', papel: 'atendente' }, equipe: [{ nome: 'Daiane', papel: 'atendente' }],
+    carregar: () => JSON.parse(JSON.stringify(salvo)), salvar: (e, v) => salvos.push({ e: JSON.parse(JSON.stringify(e)), v: JSON.parse(JSON.stringify(v)) }) } };
+  const ctxS = vm.createContext({ window: jan, setInterval: () => 0, Date, JSON, Math });
+  for (const f of ['config.js', 'dados.js', 'simulacao/estado.js']) vm.runInContext(fs.readFileSync(path.join(__dirname, f), 'utf8'), ctxS, { filename: f });
+  const S = jan.SIM_LOJA;
+  const hoje = (() => { const d = new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); })();
+  prova('sistema: o dia é o de hoje e não muda pelo painel', S.sistema === true && S.dia() === hoje && (S.definirDia('2030-01-01'), S.dia() === hoje));
+  prova('sistema: quem atende é quem entrou com a senha', S.operador() === 'Daiane' && (S.definirOperador('Néia'), S.operador() === 'Daiane'));
+  prova('sistema: acervo é só o cadastrado no servidor (dados.js não entra)', jan.FANTASIAS.length === 1 && jan.FANTASIAS[0].id === 'T01');
+  prova('sistema: sem pedidos nem clientes de exemplo', S.todos().length === 0 && S.clientes().length === 0);
+  prova('sistema: ajustes da loja aplicados ao carregar', jan.CONFIG.cidade === 'Belém');
+  prova('sistema: permissão segue o papel de quem entrou', S.pode('acervo') === false);
+  let zerou = '';
+  try { S.zerar(); } catch (e) { zerou = e.message; }
+  prova('sistema: "recomeçar" não existe', !!zerou);
+  S.abrirCaixa(50);
+  prova('sistema: cada mudança vai ao servidor com a vitrine junto', salvos.length > 0 && salvos[salvos.length - 1].v.fantasias.length === 1 && Array.isArray(salvos[salvos.length - 1].v.agenda));
+  prova('sistema: numeração continua de onde o servidor parou', salvos[salvos.length - 1].e.seq.P === 7);
+  const outro = JSON.parse(JSON.stringify(salvos[salvos.length - 1].e));
+  outro.acervo.T02 = Object.assign({}, outro.acervo.T01, { id: 'T02', nome: 'Outra' });
+  outro.config = { cidade: 'Ananindeua' };
+  S.recarregar(outro);
+  prova('sistema: recarregar troca acervo e ajustes pelo que veio do servidor', jan.FANTASIAS.length === 2 && jan.CONFIG.cidade === 'Ananindeua' && S.operador() === 'Daiane');
+}
+
 /* ---------- contrato HTML <-> app.js ---------- */
 const html = fs.readFileSync(path.join(__dirname, 'index.html'), 'utf8');
 const app = fs.readFileSync(path.join(__dirname, 'app.js'), 'utf8');

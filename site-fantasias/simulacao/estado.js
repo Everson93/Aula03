@@ -14,7 +14,19 @@
   var L = window.Logica;
   var C = window.CONFIG;
   var CHAVE = 'simulacao-cantinho-v3';
-  var MINUTOS_PENDENTE = 30;
+  // Quanto tempo a reserva do site segura a peça esperando o sinal (config.js).
+  var MINUTOS_PENDENTE = C.reservaSiteMinutos > 0 ? C.reservaSiteMinutos : 30;
+
+  /* Onde o estado fica guardado. Simulação: neste navegador (localStorage).
+   * Sistema de verdade: sistema/armazem.js define window.ARMAZEM antes deste
+   * arquivo, com o estado vindo do servidor, a equipe e quem entrou. */
+  var ARMAZEM = window.ARMAZEM || {
+    sistema: false,
+    carregar: function () { try { return JSON.parse(localStorage.getItem(CHAVE)); } catch (e) { return null; } },
+    salvar: function (est) { localStorage.setItem(CHAVE, JSON.stringify(est)); }
+  };
+  var SISTEMA = !!ARMAZEM.sistema;
+  if (SISTEMA) C.operadores = ARMAZEM.equipe || [];
   var ATIVOS = ['pendente', 'confirmada', 'retirada'];
 
   var NOMES = ['Ana', 'Bruna', 'Carla', 'Daniel', 'Eduarda', 'Felipe', 'Gabriela', 'Hugo', 'Isabela', 'João',
@@ -54,8 +66,13 @@
     });
   }
   var acervoOriginal = JSON.parse(JSON.stringify(window.FANTASIAS)); // o dados.js, para "Recomeçar"
+  // No sistema, o acervo é só o que está cadastrado no servidor (o dados.js traz os temas).
+  function trocarAcervo(mapa) {
+    if (SISTEMA) window.FANTASIAS.length = 0;
+    aplicarAcervo(mapa);
+  }
   (function () {
-    try { aplicarAcervo((JSON.parse(localStorage.getItem('simulacao-cantinho-v3')) || {}).acervo); } catch (e) { /* sem armazenamento */ }
+    try { trocarAcervo((ARMAZEM.carregar() || {}).acervo); } catch (e) { /* sem armazenamento */ }
   })();
 
   /* ---------- clientes e pedidos de exemplo ---------- */
@@ -98,27 +115,35 @@
   /* ---------- estado guardado ---------- */
   function estadoNovo(dia) {
     return { dia: dia || hojeReal(), operador: ((C.operadores || [])[0] || { nome: 'Atendente' }).nome, seq: { P: 1, C: 1, X: 1, S: 1, M: 1, B: 1, A: 1, O: 1, W: 1 },
-      pedidos: [], alteracoes: {}, clientes: [], clientesAlt: {}, caixas: [], solicitacoes: [], bloqueios: [], provas: [], orcamentos: [], espera: [], lembretes: {}, acervo: {} };
+      pedidos: [], alteracoes: {}, clientes: [], clientesAlt: {}, caixas: [], solicitacoes: [], bloqueios: [], provas: [], orcamentos: [], espera: [], lembretes: {}, acervo: {},
+      produtos: [], config: {}, avisos: [] };
+  }
+  // Completa um estado guardado (versões antigas não têm as listas novas).
+  // No sistema, o dia é o de hoje e quem atende é quem entrou com a senha.
+  function preparar(salvo) {
+    var e = Object.assign(estadoNovo(), salvo || {});
+    e.seq = Object.assign(estadoNovo().seq, (salvo && salvo.seq) || {});
+    ['B', 'A', 'O', 'W', 'V'].forEach(function (k) { if (!e.seq[k]) e.seq[k] = 1; });
+    ['bloqueios', 'provas', 'orcamentos', 'espera', 'produtos', 'avisos'].forEach(function (k) { e[k] = e[k] || []; });
+    ['lembretes', 'acervo', 'config'].forEach(function (k) { e[k] = e[k] || {}; });
+    if (SISTEMA) { e.dia = hojeReal(); e.operador = ARMAZEM.usuario.nome; }
+    return e;
   }
   var estado;
-  try {
-    var salvo = JSON.parse(localStorage.getItem(CHAVE)) || {};
-    estado = Object.assign(estadoNovo(), salvo);
-    estado.seq = Object.assign(estadoNovo().seq, salvo.seq || {});
-    ['B', 'A', 'O', 'W'].forEach(function (k) { if (!estado.seq[k]) estado.seq[k] = 1; });
-    estado.bloqueios = estado.bloqueios || [];
-    estado.provas = estado.provas || [];
-    estado.orcamentos = estado.orcamentos || [];
-    estado.espera = estado.espera || [];
-    estado.lembretes = estado.lembretes || {};
-    estado.acervo = estado.acervo || {};
-  } catch (e) { estado = estadoNovo(); }
+  try { estado = preparar(ARMAZEM.carregar()); } catch (e) { estado = preparar(null); }
+  L.aplicarConfigLoja(C, estado.config);
   var ouvintes = [];
   var avisoArmazenamento = '';
 
+  // O que o site público precisa para a vitrine: acervo, ocupação por peça (sem
+  // nome de cliente) e os ajustes da loja. O servidor entrega isso ao index.html.
+  function vitrine() {
+    return { fantasias: window.FANTASIAS, agenda: agendaBloqueios(), kits: agendaKits(), ajustes: estado.config, reservaSiteMinutos: MINUTOS_PENDENTE };
+  }
   function salvar() {
     try {
-      localStorage.setItem(CHAVE, JSON.stringify(estado));
+      if (SISTEMA) ARMAZEM.salvar(estado, vitrine());
+      else ARMAZEM.salvar(estado);
       avisoArmazenamento = '';
     } catch (e) {
       avisoArmazenamento = 'O navegador não guardou a simulação (fotos ocupam espaço). Ela vale até fechar a página.';
@@ -300,11 +325,14 @@
     MINUTOS_PENDENTE: MINUTOS_PENDENTE,
     ATIVOS: ATIVOS,
     dia: function () { return estado.dia; },
-    definirDia: function (iso) { if (/^\d{4}-\d{2}-\d{2}$/.test(iso)) { estado.dia = iso; salvar(); publicar(); } },
+    sistema: SISTEMA,
+    vitrine: vitrine,
+    // No sistema o dia é sempre o de hoje: mudar de dia é coisa da simulação.
+    definirDia: function (iso) { if (!SISTEMA && /^\d{4}-\d{2}-\d{2}$/.test(iso)) { estado.dia = iso; salvar(); publicar(); } },
     operador: function () { return estado.operador; },
     papel: function () { return L.papelDe(estado.operador, C.operadores); },
     pode: function (acao) { return L.pode(estado.operador, acao, C.operadores, C.permissoes); },
-    definirOperador: function (nome) { estado.operador = nome; salvar(); publicar(); },
+    definirOperador: function (nome) { if (!SISTEMA) { estado.operador = nome; salvar(); publicar(); } },
     aviso: function () { return avisoArmazenamento; },
     aoMudar: function (fn) { ouvintes.push(fn); },
     fantasiaDe: fantasiaDe,
@@ -327,7 +355,8 @@
     criarPedidoSite: function (d) {
       var f = fantasiaDe(d.fantasia);
       var p = {
-        id: novoId('P'), origem: 'site', status: 'pendente', expiraEm: agora() + MINUTOS_PENDENTE * 60000, criadoEm: agora(),
+        id: novoId('P'), origem: 'site', status: 'pendente', expiraEm: (d.criadoEm || agora()) + MINUTOS_PENDENTE * 60000, criadoEm: d.criadoEm || agora(),
+        codigoSite: d.codigo || '',
         clienteId: null, retirada: d.retirada, devolucao: d.devolucao, dataFesta: d.dataFesta, diasExtras: d.diasExtras || 0,
         itens: [item(f, d.tamanho, d.unidade)],
         complementos: (d.kit || []).map(function (k) { var x = f.kit.find(function (y) { return y.id === k; }); return { fantasia: f.id, kitId: k, nome: x.nome, tipo: x.tipo, preco: x.preco, qtd: 1 }; }),
@@ -351,6 +380,8 @@
       if (soVenda && (d.complementos || []).some(function (k) { return k.tipo === 'aluguel'; })) {
         throw new Error('Acessório de aluguel só vai junto com uma peça alugada');
       }
+      var falta = L.faltaEstoque(d.complementos, estado.produtos);
+      if (falta.length) throw new Error('Estoque insuficiente: ' + falta.map(function (x) { return x.nome + ' (tem ' + x.tem + ')'; }).join(', '));
       var p = {
         id: novoId('P'), origem: 'balcao', status: soVenda ? 'concluida' : 'confirmada', criadoEm: agora(), clienteId: d.clienteId,
         retirada: d.periodo ? d.periodo.retirada : estado.dia, devolucao: d.periodo ? d.periodo.devolucao : estado.dia,
@@ -360,6 +391,7 @@
         valores: v, pagamentos: [], vistorias: {}
       };
       p.pagamentos = receber(p, soVenda || d.recebe === 'total' ? 'total' : 'sinal', d.linhas);
+      estado.produtos = L.movimentarEstoque(estado.produtos, p.complementos, -1);
       estado.pedidos.push(p); salvar(); publicar();
       return p;
     },
@@ -401,6 +433,8 @@
         patch.virouCredito = pago;
       }
       patch.pagamentos = pags;
+      // Item vendido que não saiu da loja volta para a prateleira.
+      if (p.status !== 'concluida') estado.produtos = L.movimentarEstoque(estado.produtos, p.complementos, 1);
       mudar(id, patch);
     },
 
@@ -673,7 +707,105 @@
     },
     acervoLog: function () { return (estado.acervoLog || []).slice(); },
 
+    /* ---------- itens à venda ---------- */
+    produtos: function () { return estado.produtos.slice(); },
+    produtoPorId: function (id) { return estado.produtos.find(function (x) { return x.id === id; }) || null; },
+    salvarProduto: function (d) {
+      exigir('acervo');
+      var novo = !!d.__novo;
+      var p = { __novo: novo, id: novo ? L.proximoCodigoProduto(estado.produtos) : d.id, nome: String(d.nome || '').trim(), preco: d.preco,
+        estoque: d.estoque, ativo: d.ativo !== false };
+      var erros = L.validarProduto(p, estado.produtos);
+      if (erros.length) return { erros: erros };
+      delete p.__novo;
+      if (novo) estado.produtos.push(p);
+      else {
+        var i = estado.produtos.findIndex(function (x) { return x.id === p.id; });
+        if (i === -1) return { erros: ['Item não encontrado.'] };
+        estado.produtos[i] = p;
+      }
+      estado.acervoLog = (estado.acervoLog || []).concat([{ quando: estado.dia, quem: estado.operador, acao: (novo ? 'Cadastrou o item ' : 'Editou o item ') + p.id + ' ' + p.nome + ' (estoque ' + p.estoque + ')' }]);
+      salvar(); publicar();
+      return p;
+    },
+    // Chegou mercadoria (qtd > 0) ou saiu sem venda (qtd < 0: quebra, uso interno).
+    ajustarEstoque: function (id, qtd, motivo) {
+      exigir('acervo');
+      var p = estado.produtos.find(function (x) { return x.id === id; });
+      var n = Number(qtd);
+      if (!p || !Number.isInteger(n) || !n) return { erro: 'Quantidade inteira, diferente de zero.' };
+      if (p.estoque + n < 0) return { erro: 'O estoque não fica negativo: há ' + p.estoque + '.' };
+      p.estoque += n;
+      estado.acervoLog = (estado.acervoLog || []).concat([{ quando: estado.dia, quem: estado.operador, acao: (n > 0 ? 'Entrada de ' + n : 'Saída de ' + (-n)) + ' no item ' + p.id + ' ' + p.nome + (motivo ? ' (' + motivo + ')' : '') }]);
+      salvar(); publicar();
+      return p;
+    },
+
+    /* ---------- dados da loja (WhatsApp, endereço, Pix, CNPJ) ---------- */
+    configLoja: function () { return Object.assign({}, estado.config); },
+    salvarConfigLoja: function (ajustes) {
+      exigir('configurar');
+      var a = {};
+      L.CAMPOS_LOJA.forEach(function (k) { if (typeof ajustes[k] === 'string') a[k] = ajustes[k].trim(); });
+      if (a.whatsapp && !L.numeroWhatsAppValido(L.normalizarWhatsApp(a.whatsapp))) return { erro: 'WhatsApp com DDD, por exemplo (91) 98888-7777.' };
+      if (a.whatsapp) a.whatsapp = L.normalizarWhatsApp(a.whatsapp);
+      estado.config = a;
+      L.aplicarConfigLoja(C, a);
+      salvar(); publicar();
+      return a;
+    },
+
+    /* ---------- reservas que chegam do site (sistema) ----------
+     * O site público só deixa um pedido na fila do servidor; o painel confere a
+     * peça na agenda e recalcula valores aqui (o que vem do site não é confiável).
+     * r: { id, codigo, criadoEm (ms), fantasia, tamanho, unidade, dataFesta, diasExtras, kit } */
+    importarReservas: function (lista) {
+      var feitas = [];
+      (lista || []).forEach(function (r) {
+        try { importarUma(r); } catch (e) {
+          // Uma reserva estranha não pode travar a fila: vira aviso e sai.
+          estado.avisos.push({ id: 'R' + r.id, tipo: 'reserva-com-erro', codigo: r.codigo, em: estado.dia, criadoEm: r.criadoEm,
+            texto: 'Reserva ' + r.codigo + ' do site não pôde ser lida (' + e.message + '). Confira com a cliente pelo WhatsApp.' });
+        }
+        feitas.push(r.id);
+      });
+      if (feitas.length) { salvar(); publicar(); }
+      return feitas;
+      function importarUma(r) {
+        var f = fantasiaDe(r.fantasia);
+        var loja = f && lojaDe(f);
+        var per = f && L.periodoAluguel(r.dataFesta, estado.dia, Math.max(0, Math.min(4, Number(r.diasExtras) || 0)), loja);
+        var livres = per && f.tamanhos[r.tamanho] && f.ativo !== false ? L.disponibilidade(f, agendaBloqueios(), per, margemDe(f))[r.tamanho].livres : [];
+        if (!livres.length) {
+          estado.avisos.push({ id: 'R' + r.id, tipo: 'reserva-sem-peca', codigo: r.codigo, em: estado.dia, criadoEm: r.criadoEm,
+            texto: 'Reserva ' + r.codigo + ' do site: ' + (f ? f.nome + ' ' + r.tamanho : 'fantasia ' + r.fantasia) + ' para ' + L.dataBR(r.dataFesta) +
+              ' não tem peça livre (outro pedido pegou antes, ou a data passou). Avise a cliente pelo WhatsApp.' });
+        } else {
+          var kit = (r.kit || []).filter(function (k) { return (f.kit || []).some(function (x) { return x.id === k; }); });
+          var o = L.calcularOrcamento(f, kit, loja.sinal, per.diasExtras);
+          API.criarPedidoSite({ fantasia: f.id, tamanho: r.tamanho, unidade: livres.indexOf(r.unidade) !== -1 ? r.unidade : livres[0],
+            retirada: per.retirada, devolucao: per.devolucao, dataFesta: per.dataFesta, diasExtras: per.diasExtras, kit: kit,
+            total: o.total, sinal: o.sinal, caucao: o.caucao, codigo: r.codigo, criadoEm: r.criadoEm });
+        }
+      }
+    },
+    avisos: function () { return estado.avisos.filter(function (a) { return !a.lidoEm; }); },
+    dispensarAviso: function (id) {
+      var a = estado.avisos.find(function (x) { return x.id === id; });
+      if (a) { a.lidoEm = estado.dia; a.lidoPor = estado.operador; salvar(); publicar(); }
+    },
+    // Outro computador salvou antes: troca o estado inteiro pelo do servidor.
+    recarregar: function (novo) {
+      estado = preparar(novo);
+      trocarAcervo(estado.acervo);
+      L.aplicarConfigLoja(C, estado.config);
+      publicar();
+    },
+    // Meia-noite com o sistema aberto: o dia de trabalho vira sozinho.
+    virarDia: function () { if (SISTEMA && hojeReal() !== estado.dia) { estado.dia = hojeReal(); publicar(); } },
+
     zerar: function () {
+      if (SISTEMA) throw new Error('No sistema não se apaga tudo: use a cópia de segurança.');
       estado = estadoNovo(estado.dia);
       window.FANTASIAS.length = 0;
       JSON.parse(JSON.stringify(acervoOriginal)).forEach(function (f) { window.FANTASIAS.push(f); });
@@ -685,6 +817,7 @@
   window.AGENDA = agendaBloqueios();
   window.AGENDA_KITS = agendaKits();
   setInterval(function () {
+    API.virarDia();
     var mudou = false;
     estado.pedidos.forEach(function (p) {
       if (p.status === 'pendente' && p.expiraEm && agora() > p.expiraEm) { p.status = 'expirada'; mudou = true; }

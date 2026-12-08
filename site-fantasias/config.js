@@ -56,6 +56,15 @@ window.CONFIG = {
     }
   },
 
+  // Reserva feita pelo site segura a peça por este tempo (minutos) esperando o
+  // sinal no WhatsApp. Passou disso sem "Sinal recebido" no painel, a peça volta
+  // a aparecer livre. 240 = 4 horas, para dar tempo de ver a mensagem.
+  reservaSiteMinutos: 240,
+
+  // Itens à venda (chapéu, maquiagem...): com este estoque ou menos, o Início do
+  // painel avisa que está acabando. 0 = só avisa quando zerar.
+  estoqueBaixo: 2,
+
   // Painel do ateliê (balcão). Usado pelo sistema de gestão; a vitrine não lê.
   pagamentos: {
     chavePix: '',            // e-mail, CPF/CNPJ, celular ou chave aleatória do ateliê
@@ -82,10 +91,11 @@ window.CONFIG = {
   ],
   // O que só a dona faz (dinheiro que sai da gaveta, dados pessoais completos,
   // apagar dados, cancelar com estorno, desconto grande, relatórios, cadastrar e
-  // editar peças do acervo e preços). Para liberar o cadastro a um atendente,
-  // ponha 'acervo' na lista dele.
+  // editar peças do acervo, itens à venda e preços; 'configurar' = dados da loja
+  // e equipe no sistema). Para liberar o cadastro a um atendente, ponha 'acervo'
+  // na lista dele.
   permissoes: {
-    dona: ['sangria', 'suprimento', 'verCpf', 'exportarDados', 'anonimizar', 'apagarFotos', 'cancelarPedido', 'descontoAcimaLimite', 'relatorios', 'bloquear', 'acervo'],
+    dona: ['sangria', 'suprimento', 'verCpf', 'exportarDados', 'anonimizar', 'apagarFotos', 'cancelarPedido', 'descontoAcimaLimite', 'relatorios', 'bloquear', 'acervo', 'configurar'],
     atendente: ['bloquear']
   },
   limiteDescontoAtendente: 10,   // % do pedido que o atendente pode dar sem a dona
