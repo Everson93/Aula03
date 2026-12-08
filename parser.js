@@ -320,6 +320,12 @@
       for (const origem of Object.keys(qtds)) {
         const q = qtds[origem];
         if (!q || q.nums.length === 0) continue;
+        // Quantidade absurda (ex.: uma data digitada na coluna de paletes, 45542): n\u00e3o conta, vai para conferir
+        if (q.nums.some(x => x > 500)) {
+          alertas.push({ data: base.data, aba: base.aba, linha: base.linha, lojas: base.lojasTexto, qtd: base.qtdTexto,
+            motivo: origem + ': quantidade ' + q.nums.filter(x => x > 500).join(', ') + ' parece data ou erro de digita\u00e7\u00e3o; n\u00e3o foi contada' });
+          continue;
+        }
         const { out, alertas: al } = distribuir(destinos, q);
         al.forEach(a => alertasViagem.push(origem + ': ' + a));
         lancar(out, origem);
@@ -499,7 +505,7 @@
     // "13-CD+17" com "8-5+5": loja 13 recebe 8 FLV e 5 CD; loja 17 recebe 5 FLV.
     // Bloco Norte (sem placa): linhas seguidas da mesma faixa de cor são UM caminhão; a linha
     // com o número na coluna T (K) ou o total na coluna PL (P) fecha o caminhão.
-    // Linhas pintadas de vermelho na LOJA não foram carregadas e são descartadas.
+    // Linhas pintadas de vermelho na LOJA: carregou diferente da CARGAS GERAL, contam normalmente.
     if (abaFlv) {
       const rows = rowsPorAba[abaFlv];
       const corFlv = (cores && cores[abaFlv]) || [];
@@ -528,12 +534,9 @@
         const lojasTxt = txt(r[11]);
         if (!lojasTxt) { grupo = null; continue; }
         const fecha = typeof r[15] === 'number' || typeof r[10] === 'number';
-        if (ehVermelho(corFlv[i])) {
-          vermelhas++;
-          if (txt(r[12])) descartarVermelha(abaFlv, i, data, lojasTxt, r[12]);
-          if (fecha) grupo = null;
-          continue;
-        }
+        // Na CARGA FLV o vermelho N\u00c3O descarta: quer dizer que carregou diferente da CARGAS GERAL.
+        const vermelhaFlv = ehVermelho(corFlv[i]);
+        if (vermelhaFlv) vermelhas++;
         const flvTxt = txt(r[12]);
         // Na coluna PLACA do bloco Norte às vezes vai uma anotação ("CARGA DIRETO LOJA")
         const placaTxt = txt(r[16]), mot = txt(r[17]);
@@ -595,7 +598,7 @@
           extras = cdExtra.map(x => ({ origem: 'COMP', extra: true, destino: x.destino, qtd: x.qtd, obs: 'complemento (coluna CD)' }));
           extras = extras.concat(distribuir(destinos, splitQtd(r[13])).out.map(o => Object.assign({ origem: 'COMP', extra: true, obs: 'complemento (coluna CD)' }, o)));
         }
-        base.obs = [nota, cdCol ? (semPlaca ? 'complemento ' + cdCol + ' (coluna CD; contado como CD pela CARGAS GERAL)' : 'CD junto na carga: ' + cdCol + ' (contado pela CARGAS GERAL)') : ''].filter(Boolean).join(' \u00b7 ');
+        base.obs = [vermelhaFlv ? 'vermelho: carregou diferente da carga geral' : '', nota, cdCol ? (semPlaca ? 'complemento ' + cdCol + ' (coluna CD; contado como CD pela CARGAS GERAL)' : 'CD junto na carga: ' + cdCol + ' (contado pela CARGAS GERAL)') : ''].filter(Boolean).join(' \u00b7 ');
         const ok = registrar(base, destinos, { FLV: qF }, extras);
         if (semPlaca) {
           grupo.total += qF.nums.reduce((a, x) => a + x, 0) + cdCol;
@@ -603,7 +606,7 @@
           if (fecha) fecharGrupo(r, i);
         } else if (ok) n++;
       }
-      resumoAbas.push({ aba: abaFlv, viagens: n, ignoradas: vermelhas, papel: 'Volume FLV (s\u00f3 a coluna FLV)' });
+      resumoAbas.push({ aba: abaFlv, viagens: n, ignoradas: 0, vermelhas, papel: 'Volume FLV (s\u00f3 a coluna FLV; vermelho = carregou diferente da carga geral, conta)' });
     }
 
     // Placa fora da lista da frota e sem marca de terceiro: só é própria se o motorista for da casa
