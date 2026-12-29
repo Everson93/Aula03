@@ -1,0 +1,101 @@
+  // ------------------------------------------------- importar pedágio (Sem Parar)
+  var PED_ANALISE = null;
+
+  function telaPedagio() {
+    PED_ANALISE = null;
+    el('tela').innerHTML =
+      '<h2 class="titulo">Importar pedágio</h2>' +
+      '<p class="sub">Fatura Sem Parar: abra a planilha da fatura, selecione tudo (Ctrl+A), copie e cole abaixo. ' +
+        'O sistema lança um pedágio por placa, usando a coluna TOTAL (R$).</p>' +
+      '<div class="cartao">' +
+        '<label for="pedColagem">Conteúdo da fatura</label>' +
+        '<textarea id="pedColagem" rows="9" placeholder="Cole aqui as linhas da fatura (com o cabeçalho Placa / Tag(s) / ... / TOTAL (R$))"></textarea>' +
+        '<button class="acao" style="margin-top:10px" onclick="pedAnalisar()">🔎 Conferir</button>' +
+        '<div id="pedPrevia" style="margin-top:12px"></div>' +
+      '</div>';
+  }
+
+  function pedAnalisar() {
+    var texto = el('pedColagem').value || '';
+    if (!texto.trim()) { status('Cole o conteúdo da fatura primeiro.'); return; }
+    el('pedPrevia').innerHTML = '<div class="carregando">lendo…</div>';
+    google.script.run.withSuccessHandler(function (r) {
+      PED_ANALISE = r;
+      var blocos = '';
+      if (r.jaImportada) {
+        blocos += '<div class="erro-caixa">A fatura ' + esc(r.fatura) + ' já foi importada (' + num(r.jaImportada) +
+          ' lançamentos). Para refazer, exclua esses lançamentos antes.</div>';
+      }
+      if (r.totalSemCadastro) {
+        blocos += '<div class="aviso"><b>' + num(r.totalSemCadastro) + ' placa(s) sem cadastro de veículo</b> — não serão lançadas: ' +
+          esc(r.semCadastro.join(', ')) + '. Cadastre o veículo e importe de novo.</div>';
+      }
+      if ((r.ambiguos || []).length) {
+        blocos += '<div class="aviso"><b>Placa repetida no cadastro:</b> ' + esc(r.ambiguos.join(', ')) + '. Não serão lançadas.</div>';
+      }
+      if ((r.inativos || []).length) {
+        blocos += '<div class="aviso">Veículos marcados como <b>inativos</b> no cadastro, mas com pedágio na fatura: ' +
+          esc(r.inativos.join(', ')) + '. Serão lançados mesmo assim.</div>';
+      }
+      if (r.totalIgnoradas) {
+        blocos += '<div class="aviso"><b>' + num(r.totalIgnoradas) + ' linha(s) ignoradas:</b><ul style="margin:6px 0 0 18px">' +
+          r.ignoradas.map(function (i) {
+            return '<li>linha ' + i.linha + ' — ' + esc(i.motivo) + ' <span class="sub2">' + esc(i.texto) + '</span></li>';
+          }).join('') + '</ul></div>';
+      }
+      if (r.duplicadas) {
+        blocos += '<div class="aviso">' + num(r.duplicadas) + ' placa(s) apareceram mais de uma vez. Os valores foram <b>somados</b>.</div>';
+      }
+
+      var dataPadrao = (r.emissao && r.emissao >= r.periodo.inicio && r.emissao <= r.periodo.fim) ? r.emissao : r.periodo.fim;
+      var podeGravar = r.prontos && !r.jaImportada;
+
+      el('pedPrevia').innerHTML =
+        '<div class="ok-caixa"><b>Confira contra a fatura antes de gravar.</b><br>' +
+          '<span style="font-size:19px"><b>' + num(r.quantidade) + ' placas • ' + brl(r.total) + '</b></span><br>' +
+          '<span class="sub2">Esse total tem de bater com o total da fatura. ' +
+          (r.prontos !== r.quantidade ? 'Serão lançadas ' + num(r.prontos) + ' placas, somando ' + brl(r.totalProntos) + '.' : '') +
+          '</span></div>' +
+        blocos +
+        (podeGravar
+          ? '<div class="linha">' +
+              '<div><label for="pedFatura">Nº da fatura</label><input type="text" id="pedFatura" value="' + esc(r.fatura) + '"></div>' +
+              '<div><label for="pedData">Data do lançamento</label><input type="date" id="pedData" value="' + esc(dataPadrao) +
+                '" min="' + esc(r.periodo.inicio) + '" max="' + esc(r.periodo.fim) + '"></div>' +
+            '</div>' +
+            '<div class="sub2" style="margin-top:4px">Período aberto: ' + esc(dataBR(r.periodo.inicio)) + ' a ' + esc(dataBR(r.periodo.fim)) + '.</div>' +
+            '<button class="acao" style="margin-top:12px" onclick="pedImportar(this)">✅ Lançar pedágio de ' + num(r.prontos) + ' placa(s)</button>'
+          : (r.prontos ? '' : '<div class="erro-caixa">Nenhuma placa casou com o cadastro. Nada a lançar.</div>')) +
+        (r.amostra && r.amostra.length
+          ? '<div class="rolagem" style="margin-top:12px"><table><thead><tr><th>Placa</th><th>Veículo</th><th class="num">Valor</th></tr></thead><tbody>' +
+            r.amostra.map(function (i) {
+              return '<tr><td>' + esc(i.placa || i.placaArquivo) + '</td><td>' + (i.placa ? esc(i.descricao || '') : '<span style="color:#A52422">sem cadastro</span>') +
+                '</td><td class="num">' + brl(i.valor) + '</td></tr>';
+            }).join('') + '</tbody></table></div><div class="contagem">primeiras ' + r.amostra.length + ' de ' + num(r.quantidade) + '</div>'
+          : '');
+    }).withFailureHandler(function (e) {
+      el('pedPrevia').innerHTML = '<div class="erro-caixa">' + esc(e.message) + '</div>';
+    }).webPedagioAnalisar(TOKEN, texto);
+  }
+
+  function pedImportar(botao) {
+    var fatura = (el('pedFatura').value || '').trim();
+    var data = el('pedData').value;
+    if (!fatura || !data) { status('Informe o número da fatura e a data.', true); return; }
+    botao.disabled = true;
+    botao.textContent = 'Gravando…';
+    google.script.run.withSuccessHandler(function (r) {
+      if (r.ok) {
+        INICIO_CLIENTE = null;
+        el('pedPrevia').innerHTML = '<div class="ok-caixa">' + esc(r.mensagem) + '</div>';
+        el('pedColagem').value = '';
+        status(r.mensagem);
+      } else {
+        botao.disabled = false; botao.textContent = 'Tentar de novo';
+        status(r.mensagem, true);
+      }
+    }).withFailureHandler(function (e) {
+      botao.disabled = false; botao.textContent = 'Tentar de novo';
+      status(e.message, true);
+    }).webPedagioImportar(TOKEN, el('pedColagem').value || '', fatura, data);
+  }

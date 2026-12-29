@@ -1,0 +1,355 @@
+  // ---------------------------------------------- carga na bomba e fornecedores
+
+  function telaBomba() {
+    el('tela').innerHTML =
+      '<h2 class="titulo">Carga na bomba</h2>' +
+      '<p class="sub">Entrada de combustível no tanque interno. O custo médio daqui ' +
+        'é o que valoriza cada abastecimento interno.</p>' +
+      '<div class="cartao" style="max-width:620px">' +
+        '<div class="linha">' +
+          '<div><label for="cbData">Data da NF</label>' +
+            '<input type="date" id="cbData" value="' + CONFIG.dataSugerida + '"></div>' +
+          '<div><label for="cbProduto">Produto</label>' +
+            '<select id="cbProduto">' +
+              (CONFIG.produtosBomba||['DIESEL S10','ARLA 32'])
+                .map(function(x){return '<option>'+esc(x)+'</option>';}).join('') +
+            '</select></div>' +
+        '</div>' +
+        '<div class="linha">' +
+          '<div><label for="cbQuantidade">Quantidade (L)</label>' +
+            '<input type="number" id="cbQuantidade" step="0.001" min="0" inputmode="decimal"></div>' +
+          '<div><label for="cbValor">Valor total da NF R$</label>' +
+            '<input type="number" id="cbValor" step="0.01" min="0" inputmode="decimal"></div>' +
+        '</div>' +
+        '<div class="sub2" id="cbPreco" style="margin-top:4px"></div>' +
+        '<label for="cbDocumento">NF / Documento</label>' +
+        '<input type="text" id="cbDocumento" placeholder="número da nota">' +
+        '<label for="cbObs">Observação</label><textarea id="cbObs" rows="2"></textarea>' +
+        '<button class="acao" id="btnCarga" style="width:100%;margin-top:14px" onclick="gravarCarga()">Registrar carga</button>' +
+        '<div id="msgCarga" style="margin-top:10px"></div>' +
+      '</div>' +
+      '<div class="cartao"><b>Situação dos tanques</b><div id="tanques"><div class="sub2">carregando…</div></div></div>' +
+      '<div class="cartao" style="max-width:620px"><b>📏 Ajuste de estoque</b>' +
+        '<p class="sub2" style="margin:6px 0 10px">Mediu o tanque e o saldo real é diferente do sistema? Informe o saldo ' +
+          'medido: a diferença entra como ajuste ao custo médio atual (o preço médio não muda).</p>' +
+        '<div class="linha">' +
+          '<div><label for="ajProduto">Produto</label><select id="ajProduto">' +
+            (CONFIG.produtosBomba||['DIESEL S10','ARLA 32']).map(function(x){return '<option>'+esc(x)+'</option>';}).join('') +
+          '</select></div>' +
+          '<div><label for="ajData">Data da medição</label><input type="date" id="ajData" value="' + CONFIG.dataSugerida + '"></div>' +
+          '<div><label for="ajSaldo">Saldo real (L)</label><input type="number" id="ajSaldo" step="0.001" min="0" inputmode="decimal"></div>' +
+        '</div>' +
+        '<label for="ajMotivo">Justificativa</label><input type="text" id="ajMotivo" placeholder="ex.: medição da régua em 25/09">' +
+        '<button class="acao secundaria" style="margin-top:10px" onclick="ajustarEstoque(this)">Ajustar estoque</button>' +
+        '<div id="msgAjuste" style="margin-top:8px"></div>' +
+      '</div>' +
+      '<div class="cartao"><b>Últimas cargas</b> <span class="sub2">— lançou errado? use Corrigir ou Excluir</span>' +
+        '<div id="painelCarga"></div><div id="cargas"><div class="sub2">carregando…</div></div></div>';
+
+    ['cbQuantidade', 'cbValor'].forEach(function (id) {
+      el(id).addEventListener('input', previaPrecoLitro);
+    });
+    previaPrecoLitro();
+    carregarTanques();
+    carregarCargas();
+  }
+
+  /** R$/litro e derivado; mostrar a previa evita NF digitada com valor trocado. */
+  function previaPrecoLitro() {
+    var q = Number(el('cbQuantidade').value || 0);
+    var v = Number(el('cbValor').value || 0);
+    el('cbPreco').textContent = (q > 0 && v > 0)
+      ? 'Preço da carga: R$ ' + (v / q).toFixed(4).replace('.', ',') + ' por litro.'
+      : '';
+  }
+
+  function carregarTanques() {
+    google.script.run.withSuccessHandler(function (d) {
+      if (el('tanques')) el('tanques').innerHTML = tabela(d);
+    }).withFailureHandler(falha).webTanques(TOKEN);
+  }
+
+  function carregarCargas() {
+    google.script.run.withSuccessHandler(function (d) {
+      if (!el('cargas')) return;
+      window.CARGAS_BOMBA = d.itens || [];
+      if (!window.CARGAS_BOMBA.length) { el('cargas').innerHTML = '<div class="sub2" style="margin-top:8px">Nenhuma carga registrada.</div>'; return; }
+      el('cargas').innerHTML = '<div class="rolagem" style="margin-top:8px"><table><thead><tr>' +
+        '<th>Data</th><th>NF</th><th>Produto</th><th class="num">Litros</th><th class="num">Valor</th><th class="num">R$/L</th><th>Obs.</th><th></th>' +
+        '</tr></thead><tbody>' + window.CARGAS_BOMBA.map(function (c, i) {
+          return '<tr><td>' + esc(dataBR(c.data)) + '</td><td>' + esc(c.documento) + '</td><td>' + esc(c.produto) + '</td>' +
+            '<td class="num">' + num(c.quantidade, 3) + '</td><td class="num">' + brl(c.valor) + '</td>' +
+            '<td class="num">' + (c.quantidade ? brl(c.valor / c.quantidade, 4) : '') + '</td>' +
+            '<td class="sub2" style="max-width:220px">' + esc(c.observacao) + '</td>' +
+            '<td style="white-space:nowrap"><button class="acao secundaria" style="padding:4px 8px" onclick="abrirCorrecaoCarga(' + i + ')">Corrigir</button> ' +
+            '<button class="acao perigo" style="padding:4px 8px" onclick="abrirExclusaoCarga(' + i + ')">Excluir</button></td></tr>';
+        }).join('') + '</tbody></table></div><div class="contagem">' + esc(d.mensagem || '') + '</div>';
+    }).withFailureHandler(falha).webCargasBomba(TOKEN, 30);
+  }
+
+  function abrirCorrecaoCarga(i) {
+    var c = window.CARGAS_BOMBA[i]; if (!c) return;
+    window.CARGA_SEL = c;
+    el('painelCarga').innerHTML =
+      '<div class="cartao" style="border:2px solid #F47820;max-width:620px;margin:10px 0">' +
+        '<b>Corrigir carga ' + esc(c.documento) + '</b>' +
+        '<div class="linha">' +
+          '<div><label for="ecData">Data</label><input type="date" id="ecData" value="' + esc(c.data) + '"></div>' +
+          '<div><label for="ecProduto">Produto</label><select id="ecProduto">' +
+            (CONFIG.produtosBomba||['DIESEL S10','ARLA 32']).map(function(x){return '<option' + (x===c.produto?' selected':'') + '>'+esc(x)+'</option>';}).join('') +
+          '</select></div></div>' +
+        '<div class="linha">' +
+          '<div><label for="ecQtd">Quantidade (L)</label><input type="number" id="ecQtd" step="0.001" value="' + c.quantidade + '"></div>' +
+          '<div><label for="ecValor">Valor total R$</label><input type="number" id="ecValor" step="0.01" value="' + c.valor + '"></div>' +
+          '<div><label for="ecDoc">NF</label><input type="text" id="ecDoc" value="' + esc(c.documento) + '"' + (c.ajuste ? ' disabled' : '') + '></div>' +
+        '</div>' +
+        '<label for="ecMotivo">Justificativa da correção</label><input type="text" id="ecMotivo" placeholder="ex.: valor da NF digitado errado">' +
+        '<div class="sub2" style="margin-top:6px">Os abastecimentos internos do período aberto feitos depois desta carga serão revalorizados pelo custo correto.</div>' +
+        '<div style="display:flex;gap:8px;margin-top:10px"><button class="acao" id="btnEc" onclick="salvarCorrecaoCarga()">Salvar correção</button>' +
+          '<button class="acao secundaria" onclick="el(\'painelCarga\').innerHTML=\'\'">Cancelar</button></div>' +
+        '<div id="msgEc" style="margin-top:8px"></div></div>';
+  }
+
+  function salvarCorrecaoCarga() {
+    var c = window.CARGA_SEL; if (!c) return;
+    el('btnEc').disabled = true;
+    el('msgEc').innerHTML = '<div class="sub2">salvando e recalculando…</div>';
+    google.script.run.withSuccessHandler(function (r) {
+      el('btnEc').disabled = false;
+      el('msgEc').innerHTML = '<div class="' + (r.ok ? 'ok-caixa' : 'erro-caixa') + '">' + esc(r.mensagem) + '</div>';
+      if (r.ok) { status('Carga corrigida.'); carregarTanques(); carregarCargas(); }
+    }).withFailureHandler(function (e) {
+      el('btnEc').disabled = false; el('msgEc').innerHTML = '<div class="erro-caixa">' + esc(e.message) + '</div>';
+    }).webEditarCargaBomba(TOKEN, c.linha, c, {
+      data: el('ecData').value, produto: el('ecProduto').value, quantidade: el('ecQtd').value,
+      valor: el('ecValor').value, documento: el('ecDoc').value
+    }, el('ecMotivo').value);
+  }
+
+  function abrirExclusaoCarga(i) {
+    var c = window.CARGAS_BOMBA[i]; if (!c) return;
+    window.CARGA_SEL = c;
+    el('painelCarga').innerHTML =
+      '<div class="cartao" style="border:2px solid #A52422;max-width:620px;margin:10px 0">' +
+        '<b style="color:#A52422">Excluir esta carga?</b>' +
+        '<div style="margin:6px 0">' + esc(dataBR(c.data)) + ' • NF ' + esc(c.documento) + ' • ' + esc(c.produto) + ' • ' +
+          num(c.quantidade, 3) + ' L • ' + brl(c.valor) + '</div>' +
+        '<label for="xcMotivo">Justificativa</label><input type="text" id="xcMotivo" placeholder="ex.: carga lançada em duplicidade">' +
+        '<div style="display:flex;gap:8px;margin-top:10px"><button class="acao perigo" id="btnXc" onclick="confirmarExclusaoCarga()">Confirmar exclusão</button>' +
+          '<button class="acao secundaria" onclick="el(\'painelCarga\').innerHTML=\'\'">Cancelar</button></div>' +
+        '<div id="msgXc" style="margin-top:8px"></div></div>';
+  }
+
+  function confirmarExclusaoCarga() {
+    var c = window.CARGA_SEL; if (!c) return;
+    el('btnXc').disabled = true;
+    el('msgXc').innerHTML = '<div class="sub2">excluindo e recalculando…</div>';
+    google.script.run.withSuccessHandler(function (r) {
+      el('btnXc').disabled = false;
+      if (!r.ok) { el('msgXc').innerHTML = '<div class="erro-caixa">' + esc(r.mensagem) + '</div>'; return; }
+      el('painelCarga').innerHTML = '<div class="ok-caixa" style="margin:10px 0">' + esc(r.mensagem) + '</div>';
+      carregarTanques(); carregarCargas();
+    }).withFailureHandler(function (e) {
+      el('btnXc').disabled = false; el('msgXc').innerHTML = '<div class="erro-caixa">' + esc(e.message) + '</div>';
+    }).webExcluirCargaBomba(TOKEN, c.linha, c, el('xcMotivo').value);
+  }
+
+  function ajustarEstoque(botao) {
+    if (el('ajSaldo').value === '') { el('msgAjuste').innerHTML = '<div class="erro-caixa">Informe o saldo real medido.</div>'; return; }
+    botao.disabled = true;
+    el('msgAjuste').innerHTML = '<div class="sub2">ajustando…</div>';
+    google.script.run.withSuccessHandler(function (r) {
+      botao.disabled = false;
+      el('msgAjuste').innerHTML = '<div class="' + (r.ok ? 'ok-caixa' : 'erro-caixa') + '">' + esc(r.mensagem) + '</div>';
+      if (r.ok) { el('ajSaldo').value = ''; el('ajMotivo').value = ''; carregarTanques(); carregarCargas(); }
+    }).withFailureHandler(function (e) {
+      botao.disabled = false; el('msgAjuste').innerHTML = '<div class="erro-caixa">' + esc(e.message) + '</div>';
+    }).webAjustarEstoqueBomba(TOKEN, el('ajProduto').value, el('ajSaldo').value, el('ajData').value, el('ajMotivo').value);
+  }
+
+  function gravarCarga(confirmarDuplicidade) {
+    var botao = el('btnCarga');
+    botao.disabled = true;
+    botao.textContent = 'Registrando…';
+    google.script.run
+      .withSuccessHandler(function (r) {
+        botao.disabled = false;
+        botao.textContent = 'Registrar carga';
+        if (!r.ok && r.duplicidade && confirmarDuplicidade !== true) {
+          if (confirm(r.mensagem + '\n\nRegistrar mesmo assim?')) { gravarCarga(true); return; }
+        }
+        el('msgCarga').innerHTML = '<div class="' + (r.ok ? 'ok-caixa' : 'erro-caixa') + '">' +
+          esc(r.mensagem) + '</div>';
+        if (r.ok) {
+          ['cbQuantidade', 'cbValor', 'cbDocumento', 'cbObs'].forEach(function (id) { el(id).value = ''; });
+          previaPrecoLitro();
+          carregarTanques();
+          carregarCargas();
+        }
+      })
+      .withFailureHandler(function (e) {
+        botao.disabled = false;
+        botao.textContent = 'Registrar carga';
+        el('msgCarga').innerHTML = '<div class="erro-caixa">' + esc(e.message) + '</div>';
+      })
+      .webSalvarCargaBomba(TOKEN, {
+        data: el('cbData').value, produto: el('cbProduto').value,
+        quantidade: el('cbQuantidade').value, valor: el('cbValor').value,
+        documento: el('cbDocumento').value,
+        observacao: el('cbObs').value, confirmarDuplicidade: confirmarDuplicidade === true
+      });
+  }
+
+  function telaFornecedores() {
+    var admin = SESSAO.perfil === 'ADMIN';
+    el('tela').innerHTML =
+      '<h2 class="titulo">Fornecedores</h2>' +
+      '<p class="sub">Oficinas, postos e distribuidoras. O fornecedor é opcional no ' +
+        'lançamento, mas quando informado precisa existir aqui.</p>' +
+      (admin ?
+      '<div class="cartao" style="max-width:620px">' +
+        '<div class="linha">' +
+          '<div style="flex:2"><label for="fNome">Fornecedor</label>' +
+            '<input type="text" id="fNome" maxlength="180" placeholder="razão social ou nome usual"></div>' +
+          '<div><label for="fCnpj">CNPJ</label>' +
+            '<input type="text" id="fCnpj" maxlength="18" placeholder="só números"></div>' +
+        '</div>' +
+        '<div class="linha">' +
+          '<div><label for="fTipo">Ramo</label>' + seletor('fTipo', CONFIG.tiposFornecedor || []) + '</div>' +
+          '<div><label for="fAtivo">Ativo</label>' + seletor('fAtivo', ['SIM', 'NAO']) + '</div>' +
+        '</div>' +
+        '<label for="fObs">Observação</label><textarea id="fObs" rows="2"></textarea>' +
+        '<button class="acao" id="btnForn" style="width:100%;margin-top:14px" onclick="gravarFornecedor()">Salvar fornecedor</button>' +
+        '<div id="msgForn" style="margin-top:10px"></div>' +
+      '</div>' : '') +
+      '<div class="cartao"><input type="search" id="fBusca" placeholder="buscar por nome, CNPJ ou ramo" ' +
+        'oninput="carregarFornecedores()" style="margin-bottom:10px">' +
+        '<div id="listaForn"><div class="sub2">carregando…</div></div></div>';
+    carregarFornecedores();
+  }
+
+  function carregarFornecedores() {
+    google.script.run.withSuccessHandler(function (d) {
+      if (el('listaForn')) el('listaForn').innerHTML = tabela(d);
+    }).withFailureHandler(falha).webFornecedores(TOKEN, el('fBusca') ? el('fBusca').value : '');
+  }
+
+  function gravarFornecedor() {
+    var botao = el('btnForn');
+    botao.disabled = true;
+    botao.textContent = 'Salvando…';
+    google.script.run
+      .withSuccessHandler(function (r) {
+        botao.disabled = false;
+        botao.textContent = 'Salvar fornecedor';
+        el('msgForn').innerHTML = '<div class="' + (r.ok ? 'ok-caixa' : 'erro-caixa') + '">' +
+          esc(r.mensagem) + '</div>';
+        if (r.ok) {
+          ['fNome', 'fCnpj', 'fObs'].forEach(function (id) { el(id).value = ''; });
+          carregarFornecedores();
+        }
+      })
+      .withFailureHandler(function (e) {
+        botao.disabled = false;
+        botao.textContent = 'Salvar fornecedor';
+        el('msgForn').innerHTML = '<div class="erro-caixa">' + esc(e.message) + '</div>';
+      })
+      .webSalvarFornecedor(TOKEN, {
+        nome: el('fNome').value, cnpj: el('fCnpj').value, tipo: el('fTipo').value,
+        ativo: el('fAtivo').value !== 'NAO', observacao: el('fObs').value
+      });
+  }
+
+  // ------------------------------------------------------------ IPVA anual
+
+  function telaIpva() {
+    el('tela').innerHTML =
+      '<h2 class="titulo">Lançar IPVA anual</h2>' +
+      '<p class="sub">Informe o valor <b>anual</b>. O sistema grava as 12 parcelas, ' +
+        'uma por competência — é isso que entra no mapa, mês a mês.</p>' +
+      '<div class="cartao" style="max-width:620px">' +
+        '<div class="linha">' +
+          '<div style="flex:2"><label for="ipPlaca">Veículo</label>' +
+            selectVeiculos('ipPlaca', false) + '</div>' +
+          '<div><label for="ipValor">Valor anual R$</label>' +
+            '<input type="number" id="ipValor" step="0.01" min="0" inputmode="decimal"></div>' +
+        '</div>' +
+        '<div class="linha">' +
+          '<div><label for="ipDoc">Documento (DUA / guia)</label>' +
+            '<input type="text" id="ipDoc" placeholder="número da guia"></div>' +
+          '<div><label for="ipMes">Competência inicial</label>' +
+            '<input type="month" id="ipMes" value="' + esc(CONFIG.mes || '') + '"></div>' +
+        '</div>' +
+        '<div class="sub2" id="ipPrevia" style="margin-top:6px"></div>' +
+        '<button class="acao" id="btnIpva" style="width:100%;margin-top:14px" ' +
+          'onclick="lancarIpva()">Lançar as 12 parcelas</button>' +
+        '<div id="msgIpva" style="margin-top:10px"></div>' +
+      '</div>' +
+      '<div class="cartao"><b>Situação por veículo</b>' +
+        '<div id="situacaoIpva"><div class="sub2">carregando…</div></div></div>';
+
+    // O valor sugerido do cadastro entra como ponto de partida, nao como verdade:
+    // a guia do ano pode ter mudado.
+    el('ipPlaca').addEventListener('change', sugerirIpva);
+    el('ipValor').addEventListener('input', previaIpva);
+    sugerirIpva();
+    carregarSituacaoIpva();
+  }
+
+  function sugerirIpva() {
+    var placa = el('ipPlaca').value;
+    var v = (CONFIG.veiculos || []).filter(function (x) { return x.placa === placa; })[0];
+    if (v && Number(v.ipva) > 0 && !el('ipValor').value) el('ipValor').value = Number(v.ipva).toFixed(2);
+    previaIpva();
+  }
+
+  /** Mostra as parcelas ANTES de gravar, inclusive a última com a sobra do centavo. */
+  function previaIpva() {
+    var total = Math.round(Number(el('ipValor').value || 0) * 100);
+    if (!(total > 0)) { el('ipPrevia').textContent = ''; return; }
+    var base = Math.floor(total / 12);
+    var ultima = total - base * 11;
+    el('ipPrevia').textContent = base === ultima
+      ? '12 parcelas de ' + brl(base / 100) + '.'
+      : '11 parcelas de ' + brl(base / 100) + ' e a última de ' + brl(ultima / 100) +
+        ', para fechar o centavo.';
+  }
+
+  function carregarSituacaoIpva() {
+    google.script.run.withSuccessHandler(function (d) {
+      if (el('situacaoIpva')) el('situacaoIpva').innerHTML = tabela(d);
+    }).withFailureHandler(falha).webSituacaoIpva(TOKEN);
+  }
+
+  function lancarIpva(confirmarDuplicidade) {
+    var botao = el('btnIpva');
+    botao.disabled = true;
+    botao.textContent = 'Lançando…';
+    google.script.run
+      .withSuccessHandler(function (r) {
+        botao.disabled = false;
+        botao.textContent = 'Lançar as 12 parcelas';
+        if (!r.ok && r.duplicidade && confirmarDuplicidade !== true) {
+          if (confirm(r.mensagem + '\n\nLançar mesmo assim?')) { lancarIpva(true); return; }
+        }
+        el('msgIpva').innerHTML = '<div class="' + (r.ok ? 'ok-caixa' : 'erro-caixa') + '">' +
+          esc(r.mensagem) + '</div>';
+        if (r.ok) {
+          el('ipValor').value = '';
+          el('ipDoc').value = '';
+          previaIpva();
+          carregarSituacaoIpva();
+        }
+      })
+      .withFailureHandler(function (e) {
+        botao.disabled = false;
+        botao.textContent = 'Lançar as 12 parcelas';
+        el('msgIpva').innerHTML = '<div class="erro-caixa">' + esc(e.message) + '</div>';
+      })
+      .webLancarIpva(TOKEN, {
+        placa: el('ipPlaca').value, valorAnual: el('ipValor').value,
+        documento: el('ipDoc').value, mesInicial: el('ipMes').value,
+        confirmarDuplicidade: confirmarDuplicidade === true
+      });
+  }
+

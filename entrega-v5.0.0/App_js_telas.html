@@ -1,0 +1,1819 @@
+  // ------------------------------------------------------------ telas
+  function dashboardSkeleton() {
+    return '<div class="skeleton-dashboard"><div class="sk-line"></div>' +
+      '<div class="sk-grid"><div class="sk-card"></div><div class="sk-card"></div>' +
+      '<div class="sk-card"></div><div class="sk-card"></div></div></div>';
+  }
+
+  function mesCurto(chave) {
+    var p = String(chave || '').split('-');
+    if (p.length !== 2) return String(chave || '');
+    var nomes = ['JAN','FEV','MAR','ABR','MAI','JUN','JUL','AGO','SET','OUT','NOV','DEZ'];
+    return nomes[Math.max(0, Number(p[1]) - 1)] + '/' + String(p[0]).slice(-2);
+  }
+
+  function graficoEvolucao(d) {
+    var serie = (d.evolucao || []).slice(-11);
+    if (!serie.length || String(serie[serie.length - 1].periodo) !== String(d.mes)) {
+      serie.push({ periodo:d.mes, total:Number(d.total || 0), atual:true });
+    }
+    if (!serie.length) return '<div class="sub2">Sem histórico para exibir.</div>';
+    var W=680,H=225,L=52,R=18,T=18,B=38;
+    var vals=serie.map(function(x){return Number(x.total||0);});
+    var max=Math.max.apply(null,vals.concat([1]));
+    var min=0;
+    var dx=serie.length>1?(W-L-R)/(serie.length-1):0;
+    function y(v){return T+(H-T-B)*(1-(v-min)/(max-min||1));}
+    var pts=serie.map(function(x,i){return (L+i*dx).toFixed(1)+','+y(vals[i]).toFixed(1);}).join(' ');
+    var area='M '+L+' '+(H-B)+' L '+pts.split(' ').join(' L ')+' L '+(L+(serie.length-1)*dx)+' '+(H-B)+' Z';
+    var grids='';
+    for(var g=0;g<=4;g++){
+      var gy=T+(H-T-B)*g/4; var gv=max*(1-g/4);
+      grids+='<line x1="'+L+'" y1="'+gy+'" x2="'+(W-R)+'" y2="'+gy+'" stroke="#EEEAE8" stroke-width="1"/>'+
+        '<text x="'+(L-8)+'" y="'+(gy+4)+'" text-anchor="end" font-size="9" fill="#9B9694">'+
+        (gv>=1000000?(gv/1000000).toFixed(1)+'M':gv>=1000?(gv/1000).toFixed(0)+'k':gv.toFixed(0))+'</text>';
+    }
+    var labels='',circulos='';
+    serie.forEach(function(x,i){
+      var px=L+i*dx, py=y(vals[i]);
+      var mostrar=serie.length<=7 || i%2===0 || i===serie.length-1;
+      if(mostrar) labels+='<text x="'+px+'" y="'+(H-13)+'" text-anchor="middle" font-size="9" fill="#706B6C">'+esc(mesCurto(x.periodo))+'</text>';
+      circulos+='<circle cx="'+px+'" cy="'+py+'" r="'+(i===serie.length-1?4.5:3)+'" fill="'+(i===serie.length-1?'#F47820':'#9B9694')+'"><title>'+esc(mesCurto(x.periodo))+' • '+esc(brl(vals[i]))+'</title></circle>';
+    });
+    return '<svg viewBox="0 0 '+W+' '+H+'" role="img" aria-label="Evolução mensal dos custos">'+
+      '<defs><linearGradient id="areaDash" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#F47820" stop-opacity=".24"/><stop offset="100%" stop-color="#F47820" stop-opacity=".02"/></linearGradient></defs>'+
+      grids+'<path d="'+area+'" fill="url(#areaDash)"/><polyline points="'+pts+'" fill="none" stroke="#F47820" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>'+circulos+labels+'</svg>';
+  }
+
+  function graficoDonut(d) {
+    var itens=(d.composicao||[]).filter(function(x){return Number(x.valor)>0;});
+    if(!itens.length) return '<div class="sub2">Sem custos para compor.</div>';
+    var cores=['#F47820','#231F20','#5A5556','#8C8582','#B7AEA8','#D8CFC9','#F6A35C'];
+    var total=itens.reduce(function(s,x){return s+Number(x.valor||0);},0)||1;
+    var acum=0,partes=[];
+    itens.forEach(function(x,i){var ini=acum; acum+=Number(x.valor||0)/total*100; partes.push(cores[i%cores.length]+' '+ini.toFixed(2)+'% '+acum.toFixed(2)+'%');});
+    var legenda=itens.map(function(x,i){var pct=Number(x.valor||0)/total*100; return '<div class="linha-leg"><span class="cor" style="background:'+cores[i%cores.length]+'"></span><span class="nome">'+esc(x.nome)+' <small>('+pct.toFixed(1).replace('.',',')+'%)</small></span><span class="valor">'+brl(x.valor)+'</span></div>';}).join('');
+    return '<div class="dash-donut-wrap"><div class="dash-donut" style="background:conic-gradient('+partes.join(',')+')"><div class="dash-donut-centro"><b>'+itens.length+'</b><span>grupos</span></div></div><div class="dash-legenda">'+legenda+'</div></div>';
+  }
+
+  function rankingBarras(itens, tipo) {
+    itens=itens||[];
+    if(!itens.length) return '<div class="sub2">Sem dados para o ranking.</div>';
+    var max=Math.max.apply(null,itens.map(function(x){return Number(tipo==='veiculo'?x.total:x.valor)||0;}).concat([1]));
+    return '<div class="rank-list">'+itens.map(function(x){
+      var valor=Number(tipo==='veiculo'?x.total:x.valor)||0;
+      var nome=tipo==='veiculo'?x.placa:x.nome;
+      var sub=tipo==='veiculo'?((x.descricao||'')+(x.centro?' • '+x.centro:'')):'';
+      return '<div class="rank-row"><div class="rank-label"><b>'+esc(nome)+'</b><span>'+esc(sub)+'</span></div><div class="rank-track"><div class="rank-fill" style="width:'+Math.max(2,valor/max*100).toFixed(1)+'%"></div></div><div class="rank-value">'+brl(valor)+'</div></div>';
+    }).join('')+'</div>';
+  }
+
+  function diagnosticoRodape(d) {
+    var x = d && d.diagnostico;
+    if (!x) return '';
+    var login = x.loginMs === null || x.loginMs === undefined ? ''
+      : ' • login '+num(x.loginMs||0)+' ms'+(x.loginCache?' ✓':'');
+    return login +
+      ' • sessão '+num(x.sessaoMs||0)+' ms'+(x.usuarioCache?' ✓':'')+
+      ' • estrutura '+num(x.metaMs||0)+' ms'+(x.metaCache?' ✓':'')+
+      ' • painel '+num(x.inicioMs||0)+' ms'+(x.dashboardCache?' ✓':'');
+  }
+
+  // Grupo de frota em exibicao no painel. Os KPIs de todos os grupos vem na
+  // MESMA resposta do servidor, entao trocar aqui nao custa ida nenhuma — e o
+  // aquecimento de cache continua valendo igual.
+  var GRUPO_FROTA = 'TODAS';
+
+  function trocarGrupoFrota() {
+    var sel = el('grupoFrota');
+    GRUPO_FROTA = sel ? sel.value : 'TODAS';
+    if (INICIO_CLIENTE) renderizarInicio(INICIO_CLIENTE);
+  }
+
+  /**
+   * KPIs do grupo escolhido. Custo por km e km/l da frota INTEIRA não
+   * significam nada quando ela vai de moto a carreta: a média fica entre dois
+   * mundos e não descreve nenhum deles.
+   */
+  function kpisDoGrupo(d) {
+    if (GRUPO_FROTA === 'TODAS') return d;
+    var g = (d.grupos || []).filter(function (x) { return x.nome === GRUPO_FROTA; })[0];
+    if (!g) return d;
+    // Só os indicadores que mudam com o recorte. Evolução, composição e
+    // pendências seguem sendo da frota inteira — e os títulos dizem isso.
+    return {
+      total: g.total, km: g.km, litros: g.litros, custoKm: g.custoKm,
+      kmLitro: g.kmLitro, precoLitro: g.precoLitro, oficina: g.oficina,
+      custoMedioVeiculo: g.custoMedioVeiculo, veiculos: g.veiculos,
+      veiculosComCusto: g.veiculosComCusto,
+      variacao: null,          // a variação do histórico é da frota toda
+      lancamentosPeriodo: d.lancamentosPeriodo,
+    };
+  }
+
+  function seletorGrupoFrota(d) {
+    var grupos = d.grupos || [];
+    if (grupos.length < 2) return '';
+    return '<select id="grupoFrota" onchange="trocarGrupoFrota()" ' +
+      'style="width:auto;min-width:170px">' +
+      '<option value="TODAS"' + (GRUPO_FROTA === 'TODAS' ? ' selected' : '') + '>' +
+        'Frota inteira</option>' +
+      grupos.map(function (g) {
+        return '<option value="' + esc(g.nome) + '"' +
+          (GRUPO_FROTA === g.nome ? ' selected' : '') + '>' + esc(g.nome) +
+          ' (' + g.veiculos + ')</option>';
+      }).join('') + '</select>';
+  }
+
+  function renderizarInicio(d) {
+    INICIO_CLIENTE = d;
+    // Grupo que sumiu (categoria remapeada, parâmetro editado) volta para a
+    // frota inteira, em vez de mostrar um painel vazio sem explicação.
+    if (GRUPO_FROTA !== 'TODAS' &&
+        !(d.grupos || []).some(function (g) { return g.nome === GRUPO_FROTA; })) {
+      GRUPO_FROTA = 'TODAS';
+    }
+    var k = kpisDoGrupo(d);
+    var recorte = GRUPO_FROTA === 'TODAS' ? '' : ' • ' + GRUPO_FROTA;
+    el('titulo').textContent = d.empresa;
+    atualizarSelo(d.pendencias);
+    var delta=k.variacao===null||k.variacao===undefined?null:Number(k.variacao);
+    var deltaTxt=delta===null?'Sem base anterior':(delta>0?'▲ ':'▼ ')+Math.abs(delta*100).toFixed(1).replace('.',',')+'% vs. anterior';
+    var deltaCls=delta===null?'neutro':(delta>0?'alta':'baixa');
+    var pend = Number(d.pendencias||0);
+    var alerta = pend>0 ? '<div class="dash-alerta"><span style="font-size:17px">⚠️</span><div style="flex:1"><b>'+pend+' pendência(s) de conferência</b><br><span>Existem itens que precisam ser revisados antes do fechamento.</span></div><button class="acao secundaria" onclick="abrir(\'pendencias\')">Ver pendências</button></div>' : '';
+
+    el('tela').innerHTML =
+      '<div class="dash-head"><div><div class="dash-eyebrow">Visão executiva da frota</div><h2>'+esc(d.mesExtenso)+'</h2><p>Período operacional '+esc(d.periodo)+'</p></div>'+
+      '<div class="dash-acoes">'+seletorGrupoFrota(d)+'<span class="dash-chip ok">Período aberto</span><button class="dash-refresh" onclick="telaInicio(true)">↻ Atualizar</button></div></div>'+alerta+
+      '<div class="dash-kpis">'+
+        '<div class="dash-kpi"><div class="label">Custo total do período'+esc(recorte)+'</div><div class="numero">'+brl(k.total)+'</div><span class="delta '+deltaCls+'">'+esc(deltaTxt)+'</span></div>'+
+        '<div class="dash-kpi"><div class="label">Custo por KM'+esc(recorte)+'</div><div class="numero">'+brl(k.custoKm,3)+'</div><div class="nota">'+num(k.km)+' km rodados</div></div>'+
+        '<div class="dash-kpi"><div class="label">Eficiência média'+esc(recorte)+'</div><div class="numero">'+num(k.kmLitro,2)+' km/L</div><div class="nota">'+num(k.litros,0)+' litros consumidos</div></div>'+
+        '<div class="dash-kpi"><div class="label">Custo médio / veículo'+esc(recorte)+'</div><div class="numero">'+brl(k.custoMedioVeiculo)+'</div><div class="nota">'+num(k.veiculosComCusto)+' veículos com custo</div></div>'+
+      '</div>'+
+      '<div class="dash-mini">'+
+        '<div class="item"><div class="r">'+(GRUPO_FROTA==='TODAS'?'Veículos ativos':'Veículos no grupo')+'</div><div class="v">'+num(GRUPO_FROTA==='TODAS'?d.veiculos:k.veiculos)+'</div></div>'+
+        '<div class="item"><div class="r">Lançamentos no período</div><div class="v">'+num(d.lancamentosPeriodo)+'</div></div>'+
+        '<div class="item"><div class="r">Preço médio / litro'+esc(recorte)+'</div><div class="v">'+brl(k.precoLitro,3)+'</div></div>'+
+        '<div class="item"><div class="r">Oficina / manutenção'+esc(recorte)+'</div><div class="v">'+brl(k.oficina)+'</div></div>'+
+      '</div>'+
+      '<div class="dash-grid"><div class="dash-card"><div class="dash-card-head"><div><h3>Evolução mensal</h3><div class="hint">Frota inteira • histórico fechado + competência atual</div></div><span class="chip">12 meses</span></div><div class="dash-chart">'+graficoEvolucao(d)+'</div></div>'+
+      '<div class="dash-card"><div class="dash-card-head"><div><h3>Composição do custo</h3><div class="hint">Participação das principais rubricas</div></div></div>'+graficoDonut(d)+'</div></div>'+
+      '<div class="dash-grid meio"><div class="dash-card"><div class="dash-card-head"><div><h3>Maiores custos por veículo</h3><div class="hint">Top 8 da competência</div></div></div>'+rankingBarras(d.top,'veiculo')+'</div>'+
+      '<div class="dash-card"><div class="dash-card-head"><div><h3>Custo por centro</h3><div class="hint">Centros com maior participação</div></div></div>'+rankingBarras(d.centros,'centro')+'</div></div>'+
+      '<div class="dash-rodape">V'+esc(d.versao||'?')+' • Indicadores calculados em '+esc(d.geradoEm||'')+' • servidor '+num(d.tempoServidorMs||0)+' ms'+(d.cacheHit?' • cache':'')+diagnosticoRodape(d)+'</div>';
+  }
+
+  function telaInicio(forcarAtualizacao) {
+    if (!forcarAtualizacao && INICIO_CLIENTE) { renderizarInicio(INICIO_CLIENTE); return; }
+    el('tela').innerHTML = dashboardSkeleton();
+    google.script.run.withSuccessHandler(function (d) {
+      renderizarInicio(d);
+    }).withFailureHandler(falha).webInicio(TOKEN, forcarAtualizacao === true);
+  }
+
+  function telaLancar() {
+    el('tela').innerHTML =
+      '<h2 class="titulo">Novo lançamento</h2>' +
+      '<p class="sub">Período aberto: ' + dataBR(CONFIG.inicio) + ' a ' + dataBR(CONFIG.fim) + '</p>' +
+      '<div class="cartao" style="max-width:620px">' +
+        '<div class="linha">' +
+          '<div><label for="data">Data</label><input type="date" id="data" min="' +
+            CONFIG.inicio + '" max="' + CONFIG.fim + '" value="' + CONFIG.dataSugerida + '"></div>' +
+          '<div><label for="placa">Veículo / patrimônio</label>' +
+            '<input type="text" id="placa" list="listaVeiculosLanc" autocomplete="off" placeholder="placa ou nº patrimônio">' +
+            datalistVeiculos('listaVeiculosLanc', true) +
+            '<div class="sub2">Digite a placa/ID ou o Código Patrimônio.</div></div>' +
+        '</div>' +
+        '<label for="tipo">Tipo de despesa</label><select id="tipo">' +
+          CONFIG.tipos.map(function (t) { return '<option>' + esc(t) + '</option>'; }).join('') +
+          '</select>' +
+          '<div class="sub2" id="dicaTipo" style="margin-top:4px"></div>' +
+          '<div id="dicaLoja"></div>' +
+          '<div id="alertaRevisao"></div>' +
+        '<div id="blocoPneu" style="display:none;background:#F6F6F6;border:1px solid #CFCFCF;border-radius:8px;padding:10px;margin-top:10px">' +
+          '<label for="tipoPneu">Pneu</label><select id="tipoPneu">' +
+            '<option value="">— escolha —</option>' +
+            (CONFIG.naturezasPneu||[]).map(function(n){return '<option>'+esc(n)+'</option>';}).join('') + '</select>' +
+          '<div class="sub2">Recapado = recapagem de pneu usado. Separa o custo nos relatórios de manutenção.</div>' +
+        '</div>' +
+        '<div id="blocoOficina" style="display:none;background:#FFF9F4;border:1px solid #F0B88E;border-radius:8px;padding:10px;margin-top:10px">' +
+          '<div style="font-weight:800;margin-bottom:6px">Detalhamento da oficina</div>' +
+          '<div class="linha"><div><label for="naturezaOficina">Natureza da despesa</label><select id="naturezaOficina">' +
+            (CONFIG.naturezasOficina||[]).map(function(n){return '<option>'+esc(n)+'</option>';}).join('') + '</select></div>' +
+          '<div style="flex:2"><label for="detalheOficina">Peça / serviço realizado</label>' +
+            '<input type="text" id="detalheOficina" maxlength="500" placeholder="ex.: pastilha de freio dianteira / reparo alternador"></div></div>' +
+          '<div class="sub2">Para despesas de oficina, informe também a NF/OS/documento e o valor.</div>' +
+        '</div>' +
+        '<div id="blocoAbastecimento" style="display:none;background:#F4F8FF;border:1px solid #A9C4EE;border-radius:8px;padding:10px;margin-top:10px">' +
+          '<div style="font-weight:800;margin-bottom:6px">Abastecimento</div>' +
+          '<label for="tipoAbastecimento">Origem do combustível</label>' +
+          '<select id="tipoAbastecimento">' +
+            (CONFIG.tiposAbastecimento||['Interno','Externo']).map(function(t){return '<option>'+esc(t)+'</option>';}).join('') +
+          '</select>' +
+          '<div class="sub2" id="dicaBomba" style="margin-top:6px"></div>' +
+        '</div>' +
+        '<div class="linha">' +
+          '<div><label for="litros" id="rotuloLitros">Litros</label><input type="number" id="litros" step="0.001" min="0" inputmode="decimal">' +
+            blocoBotijao('') + '</div>' +
+          '<div><label for="valor">Valor R$</label><input type="number" id="valor" step="0.01" min="0" inputmode="decimal"></div>' +
+        '</div>' +
+        '<div id="blocoKm">' +
+          '<div id="campoKmLeitura">' +
+          '<label for="km">KM / horímetro</label>' +
+          '<input type="number" id="km" step="1" min="0" inputmode="numeric">' +
+          '<div class="sub2" id="dicaKm" style="margin-top:4px"></div>' +
+          '<div id="avisoKmAlto"></div>' +
+          '</div>' +
+          '<div class="sub2" id="dicaSemKm" style="display:none">Este veículo não tem KM (carreta): o campo KM não é usado.</div>' +
+          '<div style="display:flex;align-items:center;gap:8px;margin-top:8px;flex-wrap:wrap">' +
+            '<span id="campoForcarKm" style="display:flex;align-items:center;gap:8px">' +
+            '<input type="checkbox" id="forcarKm" style="width:auto">' +
+            '<label for="forcarKm" style="margin:0;font-weight:400">Forçar KM menor que a última leitura</label>' +
+            '</span>' +
+            // O período fica ANTES do botão, de propósito: escolher depois de
+            // gerar obrigaria a gerar duas vezes, e a primeira é justamente a
+            // cara (lê a base).
+            '<label for="histDe" style="margin:0;font-weight:400">de</label>' +
+            '<input type="date" id="histDe" style="width:auto;padding:4px 6px">' +
+            '<label for="histAte" style="margin:0;font-weight:400">até</label>' +
+            '<input type="date" id="histAte" style="width:auto;padding:4px 6px">' +
+            '<button class="acao secundaria" style="padding:4px 10px" ' +
+              'onclick="abrirHistoricoAbastecimento()">⛽ Histórico / estornar</button>' +
+          '</div>' +
+          '<div class="sub2" style="margin-top:4px">Sem datas, mostra os 30 abastecimentos ' +
+            'mais recentes do veículo.</div>' +
+          '<div id="histAbast" style="margin-top:10px"></div>' +
+        '</div>' +
+        '<div class="linha">' +
+          // Lista fechada, nao texto com sugestao: o servidor so aceita fornecedor
+          // cadastrado, entao deixar digitar livre so produz erro depois de preencher.
+          '<div><label for="fornecedor">Fornecedor <span style="font-weight:400">(opcional)</span></label>' +
+            '<select id="fornecedor">' +
+              '<option value="">— sem fornecedor —</option>' +
+              (CONFIG.fornecedores||[]).map(function(f){return '<option>'+esc(f)+'</option>';}).join('') +
+            '</select>' +
+            ((CONFIG.fornecedores||[]).length ? '' :
+              '<div class="sub2">Nenhum fornecedor cadastrado ainda.</div>') + '</div>' +
+          '<div id="campoDocumento"><label for="documento">NF / OS / Documento</label>' +
+            '<input type="text" id="documento" placeholder="número da NF, OS ou documento"></div>' +
+        '</div>' +
+        '<label for="observacao">Observação</label><textarea id="observacao" rows="2"></textarea>' +
+        '<button class="acao" id="btnGravar" style="width:100%;margin-top:14px" onclick="gravar()">Gravar lançamento</button>' +
+        '<div id="msgLanc" style="margin-top:10px"></div>' +
+      '</div>' +
+      '<div class="cartao" style="max-width:620px"><b>Últimos lançamentos</b>' +
+        '<div id="ultimos"><div class="sub2">carregando…</div></div>' +
+        '<div style="margin-top:10px"><button class="acao secundaria" onclick="abrir(\'lancamentos\')">' +
+          '🗑️ Lançou errado? Corrigir / excluir</button></div></div>';
+
+    // V4.8: o campo de veículo começa VAZIO (vir com a 1ª placa fazia lançar no veículo errado).
+    el('placa').value = ''; el('placa').focus();
+    el('tipo').addEventListener('change', function(){
+      ajustarLitros(); ajustarOficina(); ajustarAbastecimento(); ajustarDicaTipo();
+    });
+    el('placa').addEventListener('change', consultarOdometro);
+    el('tipoAbastecimento').addEventListener('change', ajustarAbastecimento);
+    el('data').addEventListener('change', function(){
+      if (ehCombustivel()) consultarCustoBomba();
+      // A data entra na conta de km/dia: mudá-la muda o veredito.
+      avaliarKmAlto();
+    });
+    el('litros').addEventListener('input', atualizarValorInterno);
+    // No 'change', não no 'input': enquanto a pessoa digita 3 de 31.500 o
+    // número é menor que o último por um instante, e o painel abriria sozinho
+    // a cada tecla.
+    el('km').addEventListener('change', avaliarKmDigitado);
+    el('km').addEventListener('input', desenharAlertaRevisao);
+    ajustarLitros();
+    ajustarOficina();
+    ajustarAbastecimento();
+    ajustarDicaTipo();
+    consultarOdometro();
+    carregarUltimos();
+  }
+
+  /** V4.8: avisa antes de gravar quando o tipo é ativo (não soma no custo) ou exige NF. */
+  function ajustarDicaTipo() {
+    var dica = el('dicaTipo');
+    if (!dica) return;
+    var tipo = el('tipo').value;
+    var partes = [];
+    if ((CONFIG.tiposAtivo || []).indexOf(tipo) !== -1) {
+      partes.push('Classificado como ATIVO (imobilizado): aparece no Resumo, mas não soma no custo operacional.');
+    }
+    if ((CONFIG.tiposExigemDocumento || []).indexOf(tipo) !== -1) partes.push('Informe a NF / documento.');
+    dica.textContent = partes.join(' ');
+  }
+
+  function ehCombustivel() {
+    return (CONFIG.tiposCombustivel || []).indexOf(el('tipo').value) !== -1;
+  }
+
+  /**
+   * Item 3 do escopo: KM so aparece em combustivel. Manutencao, multa e pedagio
+   * nao movem odometro, e o servidor recusa — mas recusar depois de digitar e a
+   * pior forma de avisar.
+   */
+  function ajustarAbastecimento() {
+    var combustivel = ehCombustivel();
+    var doTanque = (CONFIG.tiposDoTanque || []).indexOf(el('tipo').value) !== -1;
+    // KM so em combustivel; a origem Interno/Externo tambem vale para ARLA, que
+    // sai do mesmo tanque mas nao movimenta odometro.
+    el('blocoKm').style.display = combustivel ? 'block' : 'none';
+    el('blocoAbastecimento').style.display = doTanque ? 'block' : 'none';
+    if (!doTanque) {
+      el('km').value = '';
+      el('forcarKm').checked = false;
+      el('valor').disabled = false;
+      el('valor').placeholder = '';
+      el('dicaBomba').textContent = '';
+      el('campoDocumento').style.display = '';
+      return;
+    }
+    // Interno nao tem preco proprio: o custo e o do tanque, calculado no servidor.
+    // O campo fica travado para ninguem digitar um valor que sera sobrescrito.
+    var interno = el('tipoAbastecimento').value === 'Interno';
+    el('valor').disabled = interno;
+    // Interno nao tem NF propria: a nota e a da carga do tanque, ja lancada em
+    // "Carga na bomba". O campo some para ninguem inventar um numero.
+    el('campoDocumento').style.display = interno ? 'none' : '';
+    if (interno) {
+      el('valor').value = '';
+      el('valor').placeholder = 'calculado pela bomba';
+      el('documento').value = '';
+      consultarCustoBomba();
+    } else {
+      el('valor').placeholder = 'valor da NF';
+      el('dicaBomba').textContent = 'Abastecimento externo exige NF e valor.';
+    }
+  }
+
+  var CUSTO_BOMBA = null;
+
+  function consultarCustoBomba() {
+    var dica = el('dicaBomba');
+    if (!dica) return;
+    CUSTO_BOMBA = null;
+    dica.textContent = 'consultando o custo do tanque…';
+    google.script.run.withSuccessHandler(function (r) {
+      if (!el('dicaBomba')) return;
+      if (!r || !r.disponivel) {
+        CUSTO_BOMBA = null;
+        el('dicaBomba').innerHTML = '<span style="color:#A52422">Nenhuma carga de ' +
+          esc(r && r.produto ? r.produto : 'combustível') + ' registrada até esta data. ' +
+          'Lance a NF em "Carga na bomba" antes deste abastecimento.</span>';
+        return;
+      }
+      CUSTO_BOMBA = r.custoMedio;
+      // V4.34: o litro sai pelo preço da ÚLTIMA carga. O custo médio do
+      // estoque continua ao lado porque é o que diz se o tanque está sendo
+      // cobrado acima ou abaixo do que foi pago por ele.
+      var medio = Number(r.custoMedioEstoque || 0);
+      var cobrado = Number(r.custoMedio || 0);
+      el('dicaBomba').innerHTML = 'Litro a <b>R$ ' +
+        cobrado.toFixed(4).replace('.', ',') + '</b> (última carga) • saldo ' +
+        num(r.saldo) + ' L de ' + esc(r.produto) +
+        (medio > 0 && Math.abs(medio - cobrado) >= 0.0001
+          ? ' • <span class="sub2">custo médio do estoque R$ ' +
+            medio.toFixed(4).replace('.', ',') + '</span>'
+          : '') + '.';
+      atualizarValorInterno();
+    }).withFailureHandler(function () {
+      if (el('dicaBomba')) el('dicaBomba').textContent = '';
+    }).webCustoBomba(TOKEN, el('data').value);
+  }
+
+  /** Previa do valor: o numero que vale e o que o servidor calcula ao gravar. */
+  function atualizarValorInterno() {
+    if (el('blocoAbastecimento').style.display === 'none') return;
+    if (el('tipoAbastecimento').value !== 'Interno') return;
+    if (CUSTO_BOMBA === null) return;
+    var litros = Number(el('litros').value || 0);
+    el('valor').value = litros > 0 ? (litros * CUSTO_BOMBA).toFixed(2) : '';
+  }
+
+  /**
+   * Calculadora de botijões.
+   *
+   * A NF de GLP vem em UNIDADES — "Qtde 6 • botijão de 20 KG • R$ 213,00 cada" —
+   * e o sistema guarda QUILOS. O operador lê "20 KG" na descrição e digita 20,
+   * perdendo o 6: 120 kg viram 20, e o preço por quilo sai seis vezes maior.
+   * Foi exatamente o que aconteceu com a EMP YALE N 02.
+   *
+   * A multiplicação é do sistema, não de quem digita.
+   */
+  function blocoBotijao(sufixo) {
+    return '<div id="blocoBotijao' + sufixo + '" style="display:none;margin-top:6px;' +
+      'background:#FFF7F0;border:1px solid #F0B88E;border-radius:6px;padding:8px">' +
+      '<div class="sub2" style="margin-bottom:6px">A nota vem em unidades? Converta:</div>' +
+      '<div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">' +
+        '<input type="number" id="botijaoQtd' + sufixo + '" min="0" step="1" ' +
+          'placeholder="botijões" style="width:92px" oninput="calcularBotijao(' + jsArg(sufixo) + ')">' +
+        '<span class="sub2">×</span>' +
+        '<select id="botijaoKg' + sufixo + '" style="width:110px" ' +
+          'onchange="calcularBotijao(' + jsArg(sufixo) + ')">' +
+          '<option value="20">20 kg (P20)</option>' +
+          '<option value="13">13 kg (P13)</option>' +
+          '<option value="45">45 kg (P45)</option>' +
+        '</select>' +
+        '<span class="sub2" id="botijaoTotal' + sufixo + '"></span>' +
+      '</div></div>';
+  }
+
+  function calcularBotijao(sufixo) {
+    var qtd = Number(el('botijaoQtd' + sufixo) ? el('botijaoQtd' + sufixo).value : 0) || 0;
+    var kg = Number(el('botijaoKg' + sufixo) ? el('botijaoKg' + sufixo).value : 0) || 0;
+    var total = qtd * kg;
+    var rotulo = el('botijaoTotal' + sufixo);
+    if (rotulo) rotulo.textContent = total > 0 ? '= ' + num(total, 0) + ' kg' : '';
+    // Escreve direto no campo que vale: deixar o operador copiar o resultado
+    // seria recriar o mesmo erro um passo adiante.
+    var destino = sufixo === '' ? el('litros') : el(sufixo);
+    if (destino && total > 0) destino.value = total;
+  }
+
+  function ajustarLitros() {
+    // V4.8: gás é medido em quilos.
+    var ehKg = (CONFIG.tiposKg || []).indexOf(el('tipo').value) !== -1;
+    if (el('rotuloLitros')) el('rotuloLitros').textContent =
+      ehKg ? 'Quantidade (kg)' : 'Litros';
+    if (el('blocoBotijao')) el('blocoBotijao').style.display = ehKg ? '' : 'none';
+    var aceita = CONFIG.tiposComLitros.indexOf(el('tipo').value) !== -1;
+    el('litros').disabled = !aceita;
+    if (!aceita) el('litros').value = '';
+  }
+
+  /** Pneu novo ou recapado: só aparece no tipo Pneus. */
+  function ajustarPneu() {
+    var bloco = el('blocoPneu');
+    if (!bloco) return;
+    var eh = el('tipo').value === 'Pneus';
+    bloco.style.display = eh ? 'block' : 'none';
+    if (!eh && el('tipoPneu')) el('tipoPneu').value = '';
+  }
+
+  function ajustarOficina() {
+    ajustarPneu();
+    var bloco = el('blocoOficina');
+    if (!bloco) return;
+    var eh = (CONFIG.tiposOficina || []).indexOf(el('tipo').value) !== -1;
+    bloco.style.display = eh ? 'block' : 'none';
+    if (!eh) {
+      if (el('detalheOficina')) el('detalheOficina').value = '';
+      if (el('naturezaOficina') && el('naturezaOficina').options.length) el('naturezaOficina').selectedIndex = 0;
+    }
+  }
+
+  var ULTIMO_ODOMETRO = null;
+  var LOJA_DO_VEICULO = null;
+  var SEM_KM = false;
+  var REVISOES_VEICULO = [];
+
+  /**
+   * Carreta não tem KM: o campo some e o valor é limpo. O servidor
+   * recusa KM desses veículos de qualquer jeito.
+   */
+  function aplicarSemKm(ctxv) {
+    SEM_KM = !!(ctxv && ctxv.semKm);
+    if (el('campoKmLeitura')) el('campoKmLeitura').style.display = SEM_KM ? 'none' : '';
+    if (el('campoForcarKm')) el('campoForcarKm').style.display = SEM_KM ? 'none' : 'flex';
+    if (el('dicaSemKm')) el('dicaSemKm').style.display = SEM_KM ? '' : 'none';
+    if (SEM_KM) {
+      el('km').value = '';
+      el('forcarKm').checked = false;
+      if (el('avisoKmAlto')) el('avisoKmAlto').innerHTML = '';
+    }
+  }
+
+  /**
+   * Alerta de revisão (manutenção preventiva) do veículo escolhido.
+   * Com KM digitado, o "faltam X km" é refeito com ele, que é mais novo que
+   * a última leitura gravada.
+   */
+  function desenharAlertaRevisao() {
+    var caixa = el('alertaRevisao');
+    if (!caixa) return;
+    if (!REVISOES_VEICULO.length) { caixa.innerHTML = ''; return; }
+    var kmDigitado = Number(el('km') ? el('km').value : 0) || 0;
+    var itens = REVISOES_VEICULO.map(function (r) {
+      var faltam = r.faltamKm;
+      if (kmDigitado > 0 && r.proximoKm) faltam = r.proximoKm - kmDigitado;
+      var p = [];
+      if (faltam !== null && faltam !== undefined) {
+        p.push(faltam <= 0 ? 'passou ' + num(-faltam) + ' km' : 'faltam ' + num(faltam) + ' km');
+      }
+      if (r.faltamDias !== null && r.faltamDias !== undefined) {
+        p.push(r.faltamDias <= 0 ? 'venceu há ' + num(-r.faltamDias) + ' dia(s)' : 'faltam ' + num(r.faltamDias) + ' dia(s)');
+      }
+      var vencida = r.situacao === 'VENCIDA' || (faltam !== null && faltam !== undefined && faltam <= 0);
+      return '<li><b>' + esc(r.servico) + '</b> — ' + (vencida ? 'VENCIDA' : 'a vencer') +
+        (p.length ? ' (' + esc(p.join(', ')) + ')' : '') + '</li>';
+    });
+    caixa.innerHTML = '<div class="aviso" style="margin-top:8px">🔧 <b>Revisão deste veículo</b>' +
+      '<ul style="margin:6px 0 0 18px;padding:0">' + itens.join('') + '</ul>' +
+      '<div class="sub2" style="margin-top:4px">Depois do serviço, registre em Manutenção preventiva.</div></div>';
+  }
+  var RITMO_KM = null;
+
+  /**
+   * KM muito ACIMA do normal: avisa e pede confirmação.
+   *
+   * O lado de baixo (KM menor que o último) já tinha guarda desde o começo.
+   * O de cima estava aberto, e é por onde entra o dígito a mais: digitar
+   * 1.015.000 no lugar de 101.500 não volta — estraga o km/l e o R$/km do
+   * veículo e da frota, e só aparece no fechamento.
+   *
+   * A conta é km POR DIA desde a última leitura, contra o que este veículo
+   * costuma fazer. Comparar o KM absoluto não diria nada: 400.000 é normal
+   * numa carreta e absurdo numa moto.
+   */
+  function avaliarKmAlto() {
+    var caixa = el('avisoKmAlto');
+    if (!caixa) return false;
+    var km = Number(el('km').value || 0);
+    if (!ULTIMO_ODOMETRO || !RITMO_KM || !(km > 0) || !el('data')) {
+      caixa.innerHTML = ''; return false;
+    }
+    var percurso = km - Number(ULTIMO_ODOMETRO.km || 0);
+    if (!(percurso > 0)) { caixa.innerHTML = ''; return false; }
+    var dias = diasEntre(ULTIMO_ODOMETRO.data, el('data').value);
+    var kmDia = percurso / Math.max(dias, 1);
+    if (!(kmDia > RITMO_KM.limite)) { caixa.innerHTML = ''; return false; }
+    caixa.innerHTML =
+      '<div class="erro-caixa" style="margin-top:8px">' +
+        '<b>Confira esse KM.</b> São ' + num(percurso) + ' km em ' + num(Math.max(dias, 1)) +
+        ' dia(s) — <b>' + num(Math.round(kmDia)) + ' km por dia</b>' +
+        (RITMO_KM.amostras >= 3
+          ? ', contra ' + num(Math.round(RITMO_KM.mediana)) + ' km/dia que este veículo costuma fazer'
+          : ', acima do teto de ' + num(Math.round(RITMO_KM.limite)) + ' km/dia') +
+        '. A última leitura é ' + num(ULTIMO_ODOMETRO.km) + ' em ' + esc(ULTIMO_ODOMETRO.data) +
+        '. Entrou um dígito a mais?' +
+        '<div style="margin-top:8px;display:flex;align-items:center;gap:8px">' +
+          '<input type="checkbox" id="confirmarKmAlto" style="width:auto">' +
+          '<label for="confirmarKmAlto" style="margin:0;font-weight:400">' +
+            'Confirmo: o KM está certo, o veículo rodou isso mesmo</label>' +
+        '</div></div>';
+    return true;
+  }
+
+  /** Dias entre a última leitura (dd/mm/aaaa) e a data do lançamento (aaaa-mm-dd). */
+  function diasEntre(dataBR, dataIso) {
+    var p = String(dataBR || '').split('/');
+    var q = String(dataIso || '').split('-');
+    if (p.length !== 3 || q.length !== 3) return 1;
+    var a = new Date(Number(p[2]), Number(p[1]) - 1, Number(p[0]));
+    var b = new Date(Number(q[0]), Number(q[1]) - 1, Number(q[2]));
+    return Math.max(Math.round((b - a) / 86400000), 1);
+  }
+
+  /**
+   * Loja que não lança combustível: os tipos de combustível somem da lista.
+   *
+   * Esconder é metade do trabalho — o servidor recusa de qualquer jeito, que é
+   * o lado que vale. Mas deixar na tela um tipo que o servidor recusa é
+   * promessa falsa: a pessoa preenche tudo e só descobre no botão.
+   */
+  function aplicarCombustivelDaLoja(ctxv) {
+    LOJA_DO_VEICULO = ctxv && ctxv.ok ? ctxv : null;
+    var sel = el('tipo');
+    if (!sel) return;
+    var permite = !(ctxv && ctxv.permiteCombustivel === false);
+    var combustiveis = CONFIG.tiposCombustivel || [];
+    var escolhido = sel.value;
+    var tipos = (CONFIG.tipos || []).filter(function (t) {
+      return permite || combustiveis.indexOf(t) === -1;
+    });
+    sel.innerHTML = tipos.map(function (t) {
+      return '<option' + (t === escolhido ? ' selected' : '') + '>' + esc(t) + '</option>';
+    }).join('');
+    if (tipos.indexOf(escolhido) === -1) sel.selectedIndex = 0;
+    var aviso = el('dicaLoja');
+    if (aviso) {
+      aviso.innerHTML = permite ? '' :
+        '<div class="aviso" style="margin-top:8px">A loja <b>' + esc(ctxv.centro) + '</b> não ' +
+        'lança combustível: o veículo abastece por conta dela. Os tipos de combustível ' +
+        'saíram da lista — as outras despesas continuam normais.</div>';
+    }
+    // Os mesmos ajustes que o 'change' do tipo dispara: trocar as opções por
+    // baixo sem isso deixaria o bloco de abastecimento aberto para um tipo que
+    // não existe mais na lista.
+    ajustarLitros(); ajustarOficina(); ajustarAbastecimento(); ajustarDicaTipo();
+  }
+
+  function consultarOdometro() {
+    var dica = el('dicaKm');
+    if (!dica) return;
+    ULTIMO_ODOMETRO = null;
+    if (el('histAbast')) el('histAbast').innerHTML = '';
+    if (!String(el('placa').value || '').trim()) {
+      dica.textContent = 'Digite a placa para ver a última leitura.';
+      REVISOES_VEICULO = []; desenharAlertaRevisao(); aplicarSemKm(null);
+      return;
+    }
+    dica.textContent = 'consultando última leitura…';
+    google.script.run.withSuccessHandler(function (ctxv) {
+      var ultimo = ctxv ? ctxv.ultimaLeitura : null;
+      ULTIMO_ODOMETRO = ultimo || null;
+      dica.textContent = ultimo
+        ? 'Última leitura: ' + num(ultimo.km) + ' em ' + ultimo.data
+        : 'Sem leitura anterior registrada.';
+      RITMO_KM = ctxv && ctxv.ritmoKmDia ? ctxv.ritmoKmDia : null;
+      REVISOES_VEICULO = ctxv && ctxv.preventiva ? ctxv.preventiva : [];
+      aplicarSemKm(ctxv);
+      desenharAlertaRevisao();
+      aplicarCombustivelDaLoja(ctxv);
+      avaliarKmDigitado();
+    }).webContextoLancamento(TOKEN, el('placa').value);
+  }
+
+  /**
+   * KM digitado menor que o último: abre o histórico na hora.
+   *
+   * Antes a tela só oferecia a caixinha "forçar", e forçar é a decisão
+   * errada na maioria das vezes — o normal é o KM gravado estar errado, não
+   * o que a pessoa tem na mão. Sem ver a sequência de abastecimentos não dá
+   * para saber qual dos dois é o furado, e corrigir obrigava a sair daqui.
+   */
+  function avaliarKmDigitado() {
+    // Os DOIS lados do mesmo campo: abaixo da última leitura abre o
+    // histórico; muito acima do normal pede confirmação. Avaliar só um
+    // deixaria o outro passar em silêncio.
+    avaliarKmAlto();
+    var caixa = el('histAbast');
+    if (!caixa || !ULTIMO_ODOMETRO) return;
+    var km = Number(el('km').value || 0);
+    if (!(km > 0) || km >= Number(ULTIMO_ODOMETRO.km || 0)) return;
+    if (caixa.getAttribute('data-aberto') === '1') return;
+    abrirHistoricoAbastecimento(
+      'O KM digitado (' + num(km) + ') é menor que a última leitura (' +
+      num(ULTIMO_ODOMETRO.km) + ' em ' + esc(ULTIMO_ODOMETRO.data) + '). ' +
+      'Confira a sequência abaixo: se o errado for um abastecimento já gravado, ' +
+      'altere o KM dele ou estorne o lançamento.', true);
+  }
+
+  var HIST_ABAST = null;
+  var HIST_ABAST_SEQ = 0;
+
+  /** As datas escolhidas na tela, ou vazio. Dono único: quem monta a chamada. */
+  function periodoDoHistorico() {
+    return {
+      de: el('histDe') ? String(el('histDe').value || '') : '',
+      ate: el('histAte') ? String(el('histAte').value || '') : '',
+    };
+  }
+
+  function erroHistorico(texto) {
+    var caixa = el('histAbast');
+    if (!caixa) return;
+    caixa.innerHTML = '<div class="erro-caixa">' + esc(texto) +
+      ' <a href="#" onclick="abrirHistoricoAbastecimento();return false">tentar de novo</a></div>';
+  }
+
+  /**
+   * `semPeriodo`: a abertura AUTOMÁTICA (KM menor que o último) ignora o
+   * filtro de datas. Ali a pergunta é outra — "qual é a sequência recente
+   * deste veículo?" — e um filtro antigo deixado na tela faria o painel abrir
+   * vazio exatamente no momento em que ele mais precisa aparecer.
+   */
+  function abrirHistoricoAbastecimento(aviso, semPeriodo) {
+    var caixa = el('histAbast');
+    var placa = String(el('placa').value || '').trim();
+    if (!caixa) return;
+    if (!placa) { caixa.innerHTML = '<div class="erro-caixa">Informe o veículo primeiro.</div>'; return; }
+    caixa.setAttribute('data-aberto', '1');
+    caixa.innerHTML = '<div class="carregando">carregando o histórico…</div>';
+    // Um "carregando" que nunca sai nao diz NADA: nao se sabe se o servidor
+    // morreu, se a resposta voltou vazia ou se esta tela quebrou ao desenhar.
+    // Cada um desses tres caminhos agora termina em mensagem.
+    var tentativa = ++HIST_ABAST_SEQ;
+    var relogio = setTimeout(function () {
+      if (tentativa !== HIST_ABAST_SEQ) return;
+      erroHistorico('O servidor não respondeu em 60 s. A base pode estar grande demais ' +
+        'para uma execução só, ou o Apps Script derrubou a chamada.');
+    }, 60000);
+    google.script.run.withSuccessHandler(function (h) {
+      clearTimeout(relogio);
+      if (tentativa !== HIST_ABAST_SEQ) return;
+      try {
+        if (!h) { erroHistorico('O servidor respondeu vazio.'); return; }
+        HIST_ABAST = h;
+        // O histórico já traz a última leitura: aproveitar aqui evita uma
+        // SEGUNDA ida ao servidor só para a dica. Cada google.script.run é uma
+        // execução nova, que relê a planilha do zero — o custo fixo da ida
+        // pesa mais que a conta.
+        if (h.ultimaLeitura !== undefined) {
+          ULTIMO_ODOMETRO = h.ultimaLeitura;
+          if (el('dicaKm')) {
+            el('dicaKm').textContent = h.ultimaLeitura
+              ? 'Última leitura: ' + num(h.ultimaLeitura.km) + ' em ' + h.ultimaLeitura.data
+              : 'Sem leitura anterior registrada.';
+          }
+        }
+        desenharHistoricoAbastecimento(aviso);
+      } catch (err) {
+        // Sem este catch, um erro aqui deixa o "carregando" na tela e a causa
+        // so no console do navegador, onde ninguem vai olhar.
+        erroHistorico('A resposta veio, mas a tela falhou ao desenhar: ' +
+          ((err && err.message) || err) + '.');
+      }
+    }).withFailureHandler(function (e) {
+      clearTimeout(relogio);
+      if (tentativa !== HIST_ABAST_SEQ) return;
+      erroHistorico((e && e.message) || 'Falha sem mensagem no servidor.');
+    }).webHistoricoAbastecimentos(TOKEN, placa, 0, semPeriodo ? null : periodoDoHistorico());
+  }
+
+  function fecharHistoricoAbastecimento() {
+    var caixa = el('histAbast');
+    caixa.setAttribute('data-aberto', '0');
+    caixa.innerHTML = '';
+  }
+
+  function desenharHistoricoAbastecimento(aviso) {
+    var h = HIST_ABAST;
+    var caixa = el('histAbast');
+    if (!caixa) return;
+    if (!h) { erroHistorico('Não há histórico carregado.'); return; }
+    var t = h.totais || {};
+    var podeMexer = SESSAO && ['OPERADOR', 'ADMIN'].indexOf(SESSAO.perfil) !== -1;
+    var linhas = (h.linhas || []).map(function (l, i) {
+      return '<tr' + (l.retrocedeu ? ' style="background:#FCE4E4"' : '') + '>' +
+        '<td>' + esc(l.dataBR) + '</td>' +
+        '<td class="num">' + (l.km === null ? '—' : num(l.km)) + '</td>' +
+        '<td class="num">' + (l.percurso === null ? '—' : num(l.percurso)) + '</td>' +
+        '<td class="num">' + num(l.litros, 3) + '</td>' +
+        '<td class="num">' + (l.media === null ? '—' : num(l.media, 2)) + '</td>' +
+        '<td class="num">' + brl(l.valor) + '</td>' +
+        '<td>' + esc(l.abastecimento || '') + '</td>' +
+        '<td>' + (podeMexer
+          ? (l.km === null ? '<span class="sub2">sem leitura</span>'
+             : '<button class="acao secundaria" style="padding:3px 8px;font-size:12px" ' +
+               'onclick="alterarKmAbastecimento(' + i + ')">alterar KM</button>') +
+            ' <button class="acao secundaria" style="padding:3px 8px;font-size:12px" ' +
+            'onclick="estornarAbastecimento(' + i + ')">estornar</button>'
+          : '') + '</td></tr>';
+    }).join('');
+
+    caixa.innerHTML =
+      (aviso ? '<div class="aviso">' + esc(aviso) + '</div>' : '') +
+      '<div class="cartao" style="padding:0;overflow:hidden;margin-top:8px">' +
+        '<div style="padding:8px 12px;background:#F3F1F0;display:flex;justify-content:space-between;' +
+          'align-items:center;flex-wrap:wrap;gap:8px">' +
+          '<b>Histórico de abastecimentos — ' + esc(h.placa) + '</b>' +
+          '<span class="sub2">' + num(t.abastecimentos || 0) + ' abastecimento(s) • ' +
+            num(t.litros || 0, 3) + ' L • ' + brl(t.valor || 0) + ' • média ' +
+            num(t.media || 0, 2) + ' km/L</span>' +
+        '</div>' +
+        '<div class="rolagem"><table><thead><tr>' +
+          '<th>Data</th><th class="num">Odômetro</th><th class="num">KM percurso</th>' +
+          '<th class="num">Litros</th><th class="num">Média</th><th class="num">Valor</th>' +
+          '<th>Tipo</th><th></th>' +
+        '</tr></thead><tbody>' +
+        (linhas || '<tr><td colspan="8" class="sub2">' + esc(h.mensagem) + '</td></tr>') +
+        '</tbody></table></div></div>' +
+      '<div class="sub2" style="margin-top:6px">' + esc(h.mensagem) +
+        (t.retrocessos ? ' • <b>' + num(t.retrocessos) + ' leitura(s) menor(es) que a anterior</b>, em vermelho' : '') +
+        (t.semLeitura ? ' • ' + num(t.semLeitura) + ' sem leitura de KM no dia' : '') +
+        (h.diagnostico ? ' • ' + num(h.diagnostico.ms) + ' ms no servidor' : '') +
+      ' — <a href="#" onclick="fecharHistoricoAbastecimento();return false">fechar</a></div>';
+  }
+
+  function alterarKmAbastecimento(i) {
+    var l = (HIST_ABAST && HIST_ABAST.linhas) ? HIST_ABAST.linhas[i] : null;
+    if (!l || l.km === null) return;
+    var novo = prompt('Leitura de ' + HIST_ABAST.placa + ' em ' + l.dataBR + '.\n\nKM correto:', String(l.km));
+    if (novo === null) return;
+    novo = String(novo).replace(/\./g, '').replace(',', '.').trim();
+    if (!novo || isNaN(Number(novo))) { avisoHistorico('KM inválido.', false); return; }
+    el('histAbast').innerHTML = '<div class="carregando">alterando a leitura…</div>';
+    google.script.run.withSuccessHandler(function (r) {
+      // `kmAlto` é recusa que o usuário pode levantar: o servidor explica a
+      // conta e pergunta. Sem este ramo, a única saída seria desistir.
+      // Duas recusas que o usuário pode levantar, e podem vir em sequência: KM
+      // alto e mês já fechado. Tratar só a primeira deixaria a segunda sem
+      // saída, que é o defeito que esta tela tinha até a V4.50.
+      if ((r.kmAlto || r.mesFechado) && confirm(r.mensagem + '\n\nGravar assim mesmo?')) {
+        google.script.run.withSuccessHandler(function (r2) {
+          if ((r2.kmAlto || r2.mesFechado) && confirm(r2.mensagem + '\n\nGravar assim mesmo?')) {
+            google.script.run.withSuccessHandler(function (r3) {
+              abrirHistoricoAbastecimento('');
+              avisoHistorico(r3.mensagem, r3.ok);
+            }).withFailureHandler(function (e3) {
+              abrirHistoricoAbastecimento('');
+              avisoHistorico(e3.message, false);
+            }).webAjustarOdometro(TOKEN, { placa: HIST_ABAST.placa, data: l.dataIso, km: l.km },
+              Number(novo), true, true);
+            return;
+          }
+          abrirHistoricoAbastecimento('');
+          avisoHistorico(r2.mensagem, r2.ok);
+        }).withFailureHandler(function (e2) {
+          abrirHistoricoAbastecimento('');
+          avisoHistorico(e2.message, false);
+        }).webAjustarOdometro(TOKEN, { placa: HIST_ABAST.placa, data: l.dataIso, km: l.km },
+          Number(novo), r.kmAlto === true, r.mesFechado === true);
+        return;
+      }
+      abrirHistoricoAbastecimento('');
+      avisoHistorico(r.mensagem, r.ok);
+    }).withFailureHandler(function (e) {
+      abrirHistoricoAbastecimento('');
+      avisoHistorico(e.message, false);
+    }).webAjustarOdometro(TOKEN, { placa: HIST_ABAST.placa, data: l.dataIso, km: l.km },
+      Number(novo), false);
+  }
+
+  function estornarAbastecimento(i) {
+    var l = (HIST_ABAST && HIST_ABAST.linhas) ? HIST_ABAST.linhas[i] : null;
+    if (!l) return;
+    if (!l.id) {
+      avisoHistorico('Este lançamento não tem ID e não pode ser estornado por aqui. ' +
+        'Use Corrigir / excluir lançamento.', false);
+      return;
+    }
+    var motivo = prompt('Estornar o abastecimento de ' + l.dataBR + ' (' +
+      num(l.litros, 3) + ' L, ' + brl(l.valor) + ')?\n\n' +
+      'O lançamento vai para "Lançamentos Excluídos", a leitura de KM do dia é removida ' +
+      'e, se for interno, os litros voltam ao estoque.\n\nMotivo:', '');
+    if (motivo === null) return;
+    el('histAbast').innerHTML = '<div class="carregando">estornando…</div>';
+    google.script.run.withSuccessHandler(function (r) {
+      if (r.ok && r.historico) { HIST_ABAST = r.historico; desenharHistoricoAbastecimento(''); }
+      else abrirHistoricoAbastecimento('');
+      avisoHistorico(r.mensagem, r.ok);
+      // `consultarOdometro` não entra aqui: o histórico que acabou de voltar
+      // já atualizou a dica. Chamá-lo seria uma terceira ida ao servidor
+      // para saber o que já está na tela.
+      if (r.ok) carregarUltimos();
+    }).withFailureHandler(function (e) {
+      abrirHistoricoAbastecimento('');
+      avisoHistorico(e.message, false);
+    }).webEstornarAbastecimento(TOKEN, l.id, motivo, HIST_ABAST.placa, periodoDoHistorico());
+  }
+
+  function avisoHistorico(texto, ok) {
+    el('msgLanc').innerHTML = '<div class="' + (ok ? 'ok-caixa' : 'erro-caixa') + '">' +
+      esc(texto) + '</div>';
+  }
+
+  function carregarUltimos() {
+    google.script.run.withSuccessHandler(function (itens) {
+      var alvo = el('ultimos');
+      if (!alvo) return;
+      alvo.innerHTML = itens.length ? itens.map(function (l) {
+        return '<div class="lista-item"><div>' + esc(l.placa) +
+          '<div class="sub2">' + esc(l.data) + ' • ' + esc(l.tipo) + '</div></div>' +
+          '<div>' + brl(l.valor) + '</div></div>';
+      }).join('') : '<div class="sub2">Nenhum lançamento ainda.</div>';
+    }).webUltimosLancamentos(TOKEN, 8);
+  }
+
+  /**
+   * Em QUE planilha e em QUE linha o lançamento foi escrito.
+   *
+   * O app da web acha a planilha por um ID guardado nas propriedades do
+   * script. Numa CÓPIA da planilha esse ID continua apontando para a
+   * original — o sistema grava certo, no arquivo errado, e a tela diz
+   * "gravado" com razão. Sem este botão não havia como ver isso de dentro
+   * do app.
+   */
+  var APOSTROFA = String.fromCharCode(39);
+
+  function verOndeGravou(id) {
+    var caixa = el('msgLanc');
+    caixa.innerHTML = '<div class="carregando">conferindo onde foi gravado…</div>';
+    google.script.run
+      .withSuccessHandler(function (d) {
+        caixa.innerHTML = '<div class="ok-caixa"><b>Onde o sistema gravou</b>' +
+          '<pre style="white-space:pre-wrap;margin:6px 0 0;font-size:12px">' +
+          esc(d.texto) + '</pre>' +
+          '<div class="sub2" style="margin-top:6px">' +
+          '<a href="' + esc(d.planilha.url) + '" target="_blank" rel="noopener">' +
+          'abrir a planilha ' + esc(d.planilha.nome) + '</a></div></div>';
+      })
+      .withFailureHandler(function (e) {
+        caixa.innerHTML = '<div class="erro-caixa">' + esc(e.message) + '</div>';
+      })
+      .webDiagnosticoGravacao(TOKEN, id || '');
+  }
+
+  function gravar(permitirDuplicado) {
+    var botao = el('btnGravar');
+    botao.disabled = true;
+    botao.textContent = 'Gravando…';
+    var dados = {
+      data: el('data').value, placa: String(el('placa').value || '').trim(), tipo: el('tipo').value,
+      litros: el('litros').value, valor: el('valor').value, km: el('km').value,
+      forcarKm: el('forcarKm').checked,
+      confirmarKmAlto: !!(el('confirmarKmAlto') && el('confirmarKmAlto').checked),
+      fornecedor: el('fornecedor') ? el('fornecedor').value : '',
+      tipoAbastecimento: el('blocoAbastecimento') &&
+        el('blocoAbastecimento').style.display !== 'none' && el('tipoAbastecimento')
+        ? el('tipoAbastecimento').value : '',
+      documento: el('documento').value, observacao: el('observacao').value,
+      naturezaOficina: el('naturezaOficina') ? el('naturezaOficina').value : '',
+      detalheOficina: el('detalheOficina') ? el('detalheOficina').value : '',
+      tipoPneu: el('tipoPneu') ? el('tipoPneu').value : '',
+      permitirDuplicado: permitirDuplicado === true
+    };
+    google.script.run
+      .withSuccessHandler(function (r) {
+        botao.disabled = false;
+        botao.textContent = 'Gravar lançamento';
+        if (!r.ok && r.duplicidade && permitirDuplicado !== true) {
+          if (confirm(r.mensagem + '\n\nSe você conferiu e este é realmente um segundo lançamento legítimo, deseja gravar mesmo assim?')) {
+            gravar(true);
+            return;
+          }
+        }
+        el('msgLanc').innerHTML = '<div class="' + (r.ok ? 'ok-caixa' : 'erro-caixa') + '">' +
+          esc(r.mensagem) +
+          // "Gravado" e uma promessa; o link e a prova. Quem nao achou o
+          // lancamento na planilha descobre aqui, em um clique, em QUE arquivo
+          // e em QUE linha ele foi escrito — as duas informacoes que faltavam.
+          (r.ok && r.id
+            // A apostrofa do onclick vem de fromCharCode de proposito: barra
+            // invertida dentro de literal montado por script ja quebrou
+            // <script> inteiro neste projeto, e um <script> com erro de
+            // sintaxe nao define FUNCAO NENHUMA.
+            ? '<div class="sub2" style="margin-top:6px">' +
+              '<a href="#" onclick="verOndeGravou(' + APOSTROFA + esc(r.id) +
+              APOSTROFA + ');return false">🔎 conferir onde foi gravado</a></div>'
+            : '') +
+          '</div>';
+        if (r.ok) {
+          // A placa entra na limpeza: o lançamento seguinte quase nunca é do
+          // mesmo veículo, e deixá-la preenchida já gerou gasto lançado na
+          // placa anterior — o tipo de erro que só aparece no fechamento.
+          ['placa', 'litros', 'valor', 'km', 'documento', 'observacao', 'detalheOficina']
+            .forEach(function (id) { if (el(id)) el(id).value = ''; });
+          if (ehCombustivel()) consultarCustoBomba();
+          if(el('naturezaOficina') && el('naturezaOficina').options.length) el('naturezaOficina').selectedIndex = 0;
+          if (el('tipoPneu')) el('tipoPneu').value = '';
+          el('forcarKm').checked = false;
+          // A caixa "Confirmo: o KM está certo" vive dentro de `avisoKmAlto`,
+          // e sobrevivia ao salvamento: `consultarOdometro` sai cedo quando a
+          // placa está vazia — e ela acabou de ser limpa —, então nada a
+          // apagava. A confirmação ficava marcada e DESLIGAVA a guarda para
+          // todo o resto da sessão, em silêncio.
+          if (el('avisoKmAlto')) el('avisoKmAlto').innerHTML = '';
+          consultarOdometro();
+          carregarUltimos();
+          if (el('placa')) el('placa').focus();
+        }
+      })
+      .withFailureHandler(function (erro) {
+        botao.disabled = false;
+        botao.textContent = 'Gravar lançamento';
+        el('msgLanc').innerHTML = '<div class="erro-caixa">' + esc(erro.message) + '</div>';
+      })
+      .webSalvarLancamento(TOKEN, dados);
+  }
+
+  /**
+   * Categoria OU grupo de frota, num campo só.
+   *
+   * São a mesma pergunta — "que parte da frota?" — e dois campos abririam a
+   * combinação impossível (categoria de um grupo + outro grupo) só para a
+   * pessoa descobrir depois que ela volta vazia. O valor do grupo vai com o
+   * prefixo GRUPO:, que o servidor conhece.
+   */
+  function seletorCategoriaOuGrupo(id, selecionado) {
+    var grupos = OPCOES.grupos || [];
+    return '<select id="' + id + '">' +
+      '<option value="TODAS">TODAS</option>' +
+      (grupos.length
+        ? '<optgroup label="Grupos de frota">' +
+            grupos.map(function (g) {
+              var v = 'GRUPO:' + g;
+              return '<option value="' + esc(v) + '"' +
+                (selecionado === v ? ' selected' : '') + '>' + esc(g) + '</option>';
+            }).join('') + '</optgroup>'
+        : '') +
+      '<optgroup label="Categorias">' +
+        (OPCOES.categorias || []).map(function (c) {
+          return '<option value="' + esc(c) + '"' +
+            (selecionado === c ? ' selected' : '') + '>' + esc(c) + '</option>';
+        }).join('') +
+      '</optgroup></select>';
+  }
+
+  function seletor(id, itens, primeiro) {
+    return '<select id="' + id + '">' +
+      (primeiro ? '<option>' + primeiro + '</option>' : '') +
+      itens.map(function (i) { return '<option>' + esc(i) + '</option>'; }).join('') +
+      '</select>';
+  }
+
+
+  function datalistVeiculos(idLista, somenteAtivos) {
+    var itens = (CONFIG && CONFIG.veiculos) ? CONFIG.veiculos : (CONFIG && CONFIG.placas ? CONFIG.placas.map(function(p){return {placa:p,patrimonio:'',descricao:''};}) : []);
+    if (somenteAtivos === true) itens = itens.filter(function(v){ return v.ativo !== false; });
+    var html = [];
+    itens.forEach(function(v){
+      var placa=String(v.placa||''), pat=String(v.patrimonio||''), desc=String(v.descricao||'');
+      html.push('<option value="'+esc(placa)+'" label="'+esc((pat?'Patrimônio '+pat+' • ':'')+desc)+'"></option>');
+      if(pat) html.push('<option value="'+esc(pat)+'" label="'+esc(placa+(desc?' • '+desc:''))+'"></option>');
+    });
+    return '<datalist id="'+idLista+'">'+html.join('')+'</datalist>';
+  }
+
+  function telaRelatorios() {
+    google.script.run.withSuccessHandler(function (lista) {
+      el('tela').innerHTML =
+        '<h2 class="titulo">Relatórios</h2>' +
+        '<p class="sub" id="descRel">Escolha o relatório e os filtros.</p>' +
+        '<div id="notaPeriodo"></div>' +
+        '<div class="barra">' +
+          '<div><label for="relTipo">Relatório</label>' +
+            '<select id="relTipo">' + lista.map(function (r) {
+              return '<option>' + esc(r.nome) + '</option>'; }).join('') + '</select></div>' +
+          '<div><label for="relCentro">Centro de custo</label>' +
+            seletor('relCentro', OPCOES.centros, 'TODOS') + '</div>' +
+          '<div><label for="relCategoria">Categoria ou grupo</label>' +
+            seletorCategoriaOuGrupo('relCategoria') + '</div>' +
+          '<div><label for="relVeiculo">Veículo (placa ou patrimônio)</label>' +
+            '<input type="text" id="relVeiculo" list="listaVeiculosRel" autocomplete="off" ' +
+              'placeholder="TODOS — digite a placa ou o patrimônio">' +
+            datalistVeiculos('listaVeiculosRel', false) + '</div>' +
+          '<div id="campoPeriodo" style="display:none">' +
+            '<label for="relDe">Período</label>' +
+            '<div style="display:flex;gap:6px;align-items:center">' +
+              '<input type="date" id="relDe" style="padding:6px">' +
+              '<span class="sub2">até</span>' +
+              '<input type="date" id="relAte" style="padding:6px">' +
+              '<button class="acao secundaria" style="padding:4px 8px;font-size:12px" ' +
+                'onclick="limparPeriodoRelatorio()">limpar</button>' +
+            '</div></div>' +
+          '<div id="campoTermo" style="display:none;flex:2">' +
+            '<label for="relTermo">Peça ou serviço</label>' +
+            '<input type="text" id="relTermo" placeholder="ex.: alternador, embreagem, pastilha">' +
+          '</div>' +
+          '<div><label for="relEmail">Enviar por e-mail (opcional)</label>' +
+            '<input type="text" id="relEmail" placeholder="nome@giassi.com.br" ' +
+              'autocomplete="off"></div>' +
+          '<div style="align-self:end"><button class="acao secundaria" id="btnRelXlsx" ' +
+            'onclick="baixarRelatorioXlsx(this)">📊 Exportar em planilha</button> ' +
+            '<button class="acao secundaria" id="btnRelPdf" ' +
+            'onclick="baixarRelatorioPdf(this)">📄 Gerar PDF</button></div>' +
+        '</div>' +
+        '<div id="msgRelXlsx"></div>' +
+        '<div id="saidaRel"><div class="carregando">carregando…</div></div>';
+
+      var descricoes = {};
+      FILTROS_RELATORIO = {};
+      ACEITA_PERIODO = {};
+      lista.forEach(function (r) {
+        descricoes[r.nome] = r.descricao;
+        FILTROS_RELATORIO[r.nome] = r.filtros || [];
+        ACEITA_PERIODO[r.nome] = r.aceitaPeriodo === true;
+      });
+      DESCRICOES_RELATORIO = descricoes;
+      ['relTipo', 'relCentro', 'relCategoria', 'relVeiculo', 'relDe', 'relAte']
+        .forEach(function (id) {
+          el(id).addEventListener('change', function () {
+            ajustarTermo(); ajustarPeriodo(); rodarRelatorio(descricoes);
+          });
+        });
+      // Placa digitada: roda ao apertar Enter (ou ao sair do campo, pelo "change").
+      el('relVeiculo').addEventListener('keydown', function (e) {
+        if (e.key === 'Enter') { e.preventDefault(); rodarRelatorio(descricoes); }
+      });
+      // Busca por texto nao dispara a cada tecla: cada rodada le a base inteira.
+      el('relTermo').addEventListener('keydown', function (e) {
+        if (e.key === 'Enter') { e.preventDefault(); rodarRelatorio(descricoes); }
+      });
+      el('relTermo').addEventListener('blur', function () { rodarRelatorio(descricoes); });
+      ajustarTermo();
+      ajustarPeriodo();
+      rodarRelatorio(descricoes);
+    }).withFailureHandler(falha).webListaRelatorios(TOKEN);
+  }
+
+  var FILTROS_RELATORIO = {};
+  var DESCRICOES_RELATORIO = {};
+
+  var ACEITA_PERIODO = {};
+
+  /** O campo de busca so aparece no relatorio que sabe usa-lo. */
+  function ajustarTermo() {
+    var usa = (FILTROS_RELATORIO[el('relTipo').value] || []).indexOf('termo') !== -1;
+    el('campoTermo').style.display = usa ? '' : 'none';
+    if (usa) el('relTermo').focus();
+  }
+
+  /**
+   * O período só aparece em quem o aceita.
+   *
+   * Os relatórios que leem o Resumo são da competência ABERTA por construção:
+   * o Resumo é recalculado para o mês aberto, e não há onde aplicar um
+   * intervalo. Mostrar o campo neles seria oferecer um filtro que não age — o
+   * número sairia igual com a pessoa achando que filtrou, que é pior que não
+   * ter o filtro.
+   */
+  function ajustarPeriodo() {
+    var aceita = ACEITA_PERIODO[el('relTipo').value] === true;
+    el('campoPeriodo').style.display = aceita ? '' : 'none';
+    var nota = el('notaPeriodo');
+    if (nota) {
+      nota.innerHTML = aceita ? '' :
+        '<div class="sub2" style="margin-top:4px">Este relatório é da competência ' +
+        'aberta — não aceita intervalo de datas.</div>';
+    }
+  }
+
+  function limparPeriodoRelatorio() {
+    if (el('relDe')) el('relDe').value = '';
+    if (el('relAte')) el('relAte').value = '';
+    rodarRelatorio(DESCRICOES_RELATORIO);
+  }
+
+  function periodoDoRelatorio() {
+    if (ACEITA_PERIODO[el('relTipo').value] !== true) return null;
+    return {
+      de: el('relDe') ? String(el('relDe').value || '') : '',
+      ate: el('relAte') ? String(el('relAte').value || '') : '',
+    };
+  }
+
+  /**
+   * Lista suspensa de veiculos.
+   *
+   * Era <input list=datalist>: o navegador so mostra as opcoes depois de digitar,
+   * entao quem nao sabia a placa de cor ficava sem lista. <select> abre a frota
+   * inteira num clique — e o proprio navegador aceita digitar para saltar.
+   */
+  function selectVeiculos(id, somenteAtivos) {
+    var itens = (CONFIG && CONFIG.veiculos) ? CONFIG.veiculos.slice() : [];
+    if (somenteAtivos === true) itens = itens.filter(function (v) { return v.ativo !== false; });
+    itens.sort(function (a, b) { return String(a.placa).localeCompare(String(b.placa)); });
+    return '<select id="' + id + '"><option>TODOS</option>' +
+      itens.map(function (v) {
+        var rotulo = String(v.placa || '') +
+          (v.patrimonio ? ' • ' + v.patrimonio : '') +
+          (v.descricao ? ' — ' + v.descricao : '');
+        return '<option value="' + esc(String(v.placa || '')) + '">' + esc(rotulo) + '</option>';
+      }).join('') + '</select>';
+  }
+
+  function rodarRelatorio(descricoes) {
+    var tipo = el('relTipo').value;
+    el('descRel').textContent = descricoes[tipo] || '';
+    el('saidaRel').innerHTML = '<div class="carregando">calculando…</div>';
+    google.script.run
+      .withSuccessHandler(function (dados) {
+        // Um relatório pode trazer blocos além da tabela principal. Cada
+        // bloco diz onde quer ficar: 'antes' (o consolidado por veículo, que
+        // responde "quem está consumindo" sem obrigar a rolar centenas de
+        // linhas) ou 'depois' (o padrão — um bloco cujo subtítulo diz "a
+        // tabela acima" tem de sair depois dela).
+        //
+        // Os blocos vêm PRONTOS do servidor, no mesmo formato de qualquer
+        // relatório. Antes a tela montava as colunas, e isso amarrava todo
+        // consolidado ao formato da oficina — o de combustível sairia com a
+        // coluna "Natureza que mais pesou".
+        var blocos = (dados && dados.blocos ? dados.blocos.slice() : []);
+        if (dados && dados.consolidado) blocos.push(dados.consolidado);
+        function blocosEm(quando) {
+          return blocos.filter(function (b) {
+            var posicao = b && b.posicao === 'antes' ? 'antes' : 'depois';
+            return posicao === quando && b.colunas && b.linhas && b.linhas.length;
+          }).map(function (b) { return tabela(b); }).join('');
+        }
+        var aviso = AVISO_LEITURA; AVISO_LEITURA = '';
+        el('saidaRel').innerHTML = aviso + blocosEm('antes') +
+          (dados && dados.titulo
+            ? '<h3 style="margin:16px 0 6px;font-size:14px">' + esc(dados.titulo) + '</h3>' : '') +
+          tabela(comAcoesDeLeitura(dados),
+            (dados && dados.mensagem) || 'Nenhum resultado para os filtros escolhidos.',
+            { destacarBloco: true, html: true, semTitulo: true }) +
+          blocosEm('depois');
+      })
+      .withFailureHandler(function (erro) {
+        var aviso = AVISO_LEITURA; AVISO_LEITURA = '';
+        el('saidaRel').innerHTML = aviso + '<div class="erro-caixa">' + esc(erro.message) + '</div>';
+      })
+      .webRelatorio(TOKEN, tipo, {
+        centro: el('relCentro').value, categoria: el('relCategoria').value,
+        // Campo vazio = todos os veículos.
+        veiculo: String(el('relVeiculo').value || '').trim() || 'TODOS',
+        termo: el('relTermo') ? el('relTermo').value : ''
+      });
+  }
+
+  /**
+   * Acrescenta "alterar" e "excluir" nas linhas de leitura de odômetro.
+   *
+   * A coluna é montada aqui, não no servidor: o mesmo relatório vai para o
+   * PDF e para a aba, e uma coluna de botão não faz sentido no papel. O
+   * servidor manda `refs` — uma referência por linha, nula na linha de
+   * resumo do veículo — e é por ela que o botão sabe qual leitura é.
+   *
+   * Só para quem pode gravar. Quem não pode não ganha um botão que vai
+   * falhar no servidor.
+   */
+  var REFS_LEITURA = [];
+
+  function comAcoesDeLeitura(dados) {
+    if (!dados || !dados.refs || !dados.linhas || !dados.linhas.length) return dados;
+    if (!SESSAO || ['OPERADOR', 'ADMIN'].indexOf(SESSAO.perfil) === -1) return dados;
+    REFS_LEITURA = dados.refs;
+    return {
+      colunas: dados.colunas.concat([{ titulo: '' }]),
+      linhas: dados.linhas.map(function (l, i) {
+        if (!dados.refs[i]) return l.concat(['']);
+        return l.concat([
+          '<button class="acao secundaria" style="padding:4px 10px" ' +
+            'onclick="alterarLeitura(' + i + ')">alterar</button> ' +
+          '<button class="acao secundaria" style="padding:4px 10px" ' +
+            'onclick="excluirLeitura(' + i + ')">excluir</button>']);
+      }),
+      totais: dados.totais ? dados.totais.concat([null]) : null,
+      mensagem: dados.mensagem,
+      refs: dados.refs,
+    };
+  }
+
+  /**
+   * O resultado da ação tem de sobreviver ao recarregamento do relatório.
+   *
+   * Escrever direto no `saidaRel` não servia: logo em seguida o relatório é
+   * recalculado e substitui o conteúdo inteiro — a confirmação sumia antes de
+   * ser lida, e a ação parecia não ter acontecido. Fica guardada aqui e quem
+   * desenha a tabela a coloca por cima.
+   */
+  var AVISO_LEITURA = '';
+
+  function avisarEDesenhar(html) {
+    AVISO_LEITURA = html;
+    var sel = el('relTipo');
+    if (sel) sel.dispatchEvent(new Event('change'));
+    else el('saidaRel').innerHTML = html;
+  }
+
+  function caixaLeitura(r) {
+    return r.ok ? '<div class="ok-caixa">' + esc(r.mensagem) + '</div>'
+                : '<div class="erro-caixa">' + esc(r.mensagem) + '</div>';
+  }
+
+  function alterarLeitura(i) {
+    var ref = REFS_LEITURA[i];
+    if (!ref) return;
+    var atual = String(ref.km);
+    var novo = prompt('Leitura de ' + ref.placa + ' em ' + ref.data +
+      '.\n\nKM correto:', atual);
+    if (novo === null) return;
+    novo = String(novo).replace(/\./g, '').replace(',', '.').trim();
+    if (!novo || isNaN(Number(novo))) {
+      avisarEDesenhar('<div class="erro-caixa">KM inválido.</div>');
+      return;
+    }
+    el('saidaRel').innerHTML = '<div class="carregando">alterando a leitura…</div>';
+    function enviarAjuste(alto, fechado) {
+      google.script.run.withSuccessHandler(function (r) {
+        // Recusa levantável: o servidor explica e pergunta. Pode vir KM alto e,
+        // depois dele, mês fechado — por isso a chamada é recursiva em vez de
+        // ter um nível fixo de aninhamento.
+        if ((r.kmAlto || r.mesFechado) && confirm(r.mensagem + '\n\nGravar assim mesmo?')) {
+          enviarAjuste(alto || r.kmAlto === true, fechado || r.mesFechado === true);
+          return;
+        }
+        avisarEDesenhar(caixaLeitura(r));
+      }).withFailureHandler(function (e) {
+        avisarEDesenhar('<div class="erro-caixa">' + esc(e.message) + '</div>');
+      }).webAjustarOdometro(TOKEN, ref, Number(novo), alto === true, fechado === true);
+    }
+    enviarAjuste(false, false);
+  }
+
+  function excluirLeitura(i) {
+    var ref = REFS_LEITURA[i];
+    if (!ref) return;
+    if (!confirm('Excluir a leitura de ' + ref.placa + ' em ' + ref.data +
+      ' (' + ref.km + ' KM)?\n\nFica registrada no Log, mas não volta pela tela.')) return;
+    el('saidaRel').innerHTML = '<div class="carregando">excluindo a leitura…</div>';
+    google.script.run.withSuccessHandler(function (r) {
+      if (r.mesFechado && confirm(r.mensagem + '\n\nExcluir assim mesmo?')) {
+        google.script.run.withSuccessHandler(function (r2) {
+          avisarEDesenhar(caixaLeitura(r2));
+        }).withFailureHandler(function (e2) {
+          avisarEDesenhar('<div class="erro-caixa">' + esc(e2.message) + '</div>');
+        }).webExcluirOdometro(TOKEN, ref, true);
+        return;
+      }
+      avisarEDesenhar(caixaLeitura(r));
+    }).withFailureHandler(function (e) {
+      avisarEDesenhar('<div class="erro-caixa">' + esc(e.message) + '</div>');
+    }).webExcluirOdometro(TOKEN, ref, false);
+  }
+
+  /**
+   * O relatório que está na tela, em .xlsx, com os mesmos filtros.
+   *
+   * O servidor refaz o relatório em vez de receber a tabela pronta da tela:
+   * assim o número da planilha é o mesmo que a tela calculou da base, e não
+   * uma cópia que envelhece entre o desenho e o clique.
+   */
+  function baixarRelatorioXlsx(botao) {
+    var tipo = el('relTipo').value;
+    el('msgRelXlsx').innerHTML = '<div class="carregando">montando a planilha…</div>';
+    comVigia(botao, 'Gerando…', function (pronto, erro) {
+      google.script.run.withSuccessHandler(function (r) {
+        pronto();
+        el('msgRelXlsx').innerHTML = '<div class="ok-caixa"><b>' + esc(r.nome) + '</b> gerado.<br>' +
+          '<a href="' + esc(r.url) + '" target="_blank" rel="noopener">abrir a planilha</a> ' +
+          '<span class="sub2">— salvo na pasta "' + esc(r.pasta) + '" do Drive</span></div>';
+      }).withFailureHandler(function (e) {
+        erro(e);
+        el('msgRelXlsx').innerHTML = '<div class="erro-caixa">' + esc(e.message) + '</div>';
+      }).webRelatorioXlsx(TOKEN, tipo, filtrosDoRelatorio(),
+        el('relEmail') ? el('relEmail').value : '');
+    });
+  }
+
+  /**
+   * O mesmo relatório da tela, em PDF, com os mesmos filtros e o mesmo campo
+   * de e-mail da planilha.
+   *
+   * Um só lugar monta os filtros para os dois botões: dois montadores seriam
+   * a chance de o PDF sair de um filtro e a planilha de outro, com os dois
+   * arquivos circulando como se fossem o mesmo relatório.
+   */
+  function filtrosDoRelatorio() {
+    return {
+      centro: el('relCentro').value, categoria: el('relCategoria').value,
+      veiculo: String(el('relVeiculo').value || '').trim() || 'TODOS',
+      termo: el('relTermo') ? el('relTermo').value : '',
+      periodo: periodoDoRelatorio()
+    };
+  }
+
+  function baixarRelatorioPdf(botao) {
+    var tipo = el('relTipo').value;
+    el('msgRelXlsx').innerHTML = '<div class="carregando">montando o PDF…</div>';
+    comVigia(botao, 'Gerando…', function (pronto, erro) {
+      google.script.run.withSuccessHandler(function (r) {
+        pronto();
+        el('msgRelXlsx').innerHTML = '<div class="ok-caixa"><b>' + esc(r.nome) + '</b> gerado.<br>' +
+          '<a href="' + esc(r.url) + '" target="_blank" rel="noopener">abrir o PDF</a> ' +
+          '<span class="sub2">— salvo na pasta "' + esc(r.pasta) + '" do Drive</span></div>';
+      }).withFailureHandler(function (e) {
+        erro(e);
+        el('msgRelXlsx').innerHTML = '<div class="erro-caixa">' + esc(e.message) + '</div>';
+      }).webRelatorioPdf(TOKEN, tipo, filtrosDoRelatorio(),
+        el('relEmail') ? el('relEmail').value : '');
+    });
+  }
+
+  function telaResumo() {
+    el('tela').innerHTML =
+      '<h2 class="titulo">Resumo por veículo</h2>' +
+      '<p class="sub">Uma linha por veículo, no período aberto.</p>' +
+      '<div class="barra">' +
+        '<div><label for="resCentro">Centro de custo</label>' +
+          seletor('resCentro', OPCOES.centros, 'TODOS') + '</div>' +
+        '<div><label for="resCategoria">Categoria</label>' +
+          seletor('resCategoria', OPCOES.categorias, 'TODAS') + '</div>' +
+      '</div>' +
+      '<div id="saidaResumo"><div class="carregando">carregando…</div></div>';
+    ['resCentro', 'resCategoria'].forEach(function (id) {
+      el(id).addEventListener('change', rodarResumo);
+    });
+    rodarResumo();
+  }
+
+  function rodarResumo() {
+    el('saidaResumo').innerHTML = '<div class="carregando">calculando…</div>';
+    google.script.run
+      .withSuccessHandler(function (dados) { el('saidaResumo').innerHTML = tabela(dados, dados && dados.mensagem); })
+      .withFailureHandler(function (erro) {
+        el('saidaResumo').innerHTML = '<div class="erro-caixa">' + esc(erro.message) + '</div>';
+      })
+      .webResumo(TOKEN, { centro: el('resCentro').value, categoria: el('resCategoria').value });
+  }
+
+  function telaRateio() { carregarRateio(''); }
+
+  /**
+   * Gera o PDF do rateio da competência que está na tela.
+   *
+   * O PDF é montado como documento, não é uma foto da aba: cabeçalho
+   * institucional, indicadores e as ressalvas da apuração por escrito. Sai na
+   * pasta "Relatórios Frota" do Drive e a tela devolve o link.
+   */
+  function baixarRateioPdf(botao) {
+    var mes = el('ratMes') ? el('ratMes').value : '';
+    el('ratPdf').innerHTML = '<div class="carregando">montando o PDF…</div>';
+    comVigia(botao, 'Gerando…', function (pronto, erro) {
+      google.script.run.withSuccessHandler(function (r) {
+        pronto();
+        el('ratPdf').innerHTML = '<div class="ok-caixa"><b>' + esc(r.nome) + '</b> gerado.<br>' +
+          '<a href="' + esc(r.url) + '" target="_blank" rel="noopener">abrir o PDF</a> ' +
+          '<span class="sub2">— salvo na pasta "' + esc(r.pasta) + '" do Drive</span></div>';
+      }).withFailureHandler(function (e) {
+        erro(e);
+        el('ratPdf').innerHTML = '<div class="erro-caixa">' + esc(e.message) + '</div>';
+      }).webRateioPdf(TOKEN, mes);
+    });
+  }
+
+  function recarregarRateio() {
+    carregarRateio(el('ratMes') ? el('ratMes').value : '');
+  }
+
+  function carregarRateio(mes) {
+    carregando('calculando o rateio…');
+    google.script.run.withSuccessHandler(function (dados) {
+      el('tela').innerHTML =
+        '<h2 class="titulo">Rateio por centro de custo</h2>' +
+        '<p class="sub">Custo direto de cada centro + o rateio do depósito e das empilhadeiras. ' +
+          'Cada competência usa os percentuais que estavam valendo nela.</p>' +
+        '<div class="barra"><div>' +
+          seletorCompetencia('ratMes', dados.competencias, dados.competencia, 'recarregarRateio()') +
+        '</div><div>' +
+          '<button class="acao secundaria" onclick="baixarRateioPdf(this)">📄 Gerar PDF</button>' +
+        '</div></div>' +
+        '<div id="ratPdf"></div>' +
+        (dados.mensagem ? '<div class="aviso">' + esc(dados.mensagem) + '</div>' : '') +
+        tabela(dados);
+    }).withFailureHandler(falha).webRateio(TOKEN, mes);
+  }
+
+  function telaConsulta() {
+    el('tela').innerHTML =
+      '<h2 class="titulo">Consultar veículo</h2>' +
+      '<p class="sub">Indicadores e extrato do período aberto.</p>' +
+      '<div class="barra"><div><label for="consPlaca">Placa / patrimônio</label>' +
+        '<input type="text" id="consPlaca" list="listaVeiculosConsulta" autocomplete="off" placeholder="placa ou nº patrimônio">' + datalistVeiculos('listaVeiculosConsulta', false) + '</div>' +
+        '<div style="flex:0 0 auto;align-self:flex-end"><button class="acao secundaria" onclick="rodarConsulta()">🔍 Buscar</button></div></div>' +
+      '<div id="saidaConsulta"><div class="carregando">carregando…</div></div>';
+    if (CONFIG.veiculos && CONFIG.veiculos.length) el('consPlaca').value=CONFIG.veiculos[0].placa||'';
+    else if (CONFIG.placas && CONFIG.placas.length) el('consPlaca').value=CONFIG.placas[0];
+    el('consPlaca').addEventListener('change', rodarConsulta);
+    el('consPlaca').addEventListener('keydown', function(e){if(e.key==='Enter'){e.preventDefault();rodarConsulta();}});
+    rodarConsulta();
+  }
+
+  function rodarConsulta() {
+    el('saidaConsulta').innerHTML = '<div class="carregando">buscando…</div>';
+    google.script.run.withSuccessHandler(function (d) {
+      if (!d.ok) {
+        el('saidaConsulta').innerHTML = '<div class="aviso">' + esc(d.mensagem) + '</div>';
+        return;
+      }
+      var i = d.indicadores;
+      var kpis = [
+        ['Custo total', brl(i.total)], ['KM rodados', num(i.km)],
+        ['R$ por KM', brl(i.rsKm, 3)], ['KM por litro', num(i.kmLitro, 2)],
+        ['Litros', num(i.litros, 3)], ['Combustível', brl(i.combustivel)],
+        ['Oficina', brl(i.oficina)], ['Depreciação', brl(i.depreciacao)]
+      ]
+      // IPVA so entra quando o veiculo tem valor cadastrado: um KPI zerado em
+      // toda a frota vira ruido e ensina o olho a ignorar o painel.
+      .concat(Number(i.ipva) > 0 ? [['IPVA (1/12)', brl(i.ipva)]] : [])
+      .map(function (k) {
+        return '<div class="kpi"><div class="rotulo">' + k[0] + '</div>' +
+          '<div class="valor">' + k[1] + '</div></div>';
+      }).join('');
+
+      var extrato = {
+        colunas: [{ titulo: 'Data' }, { titulo: 'Tipo de Despesa' },
+          { titulo: 'Natureza da Oficina' }, { titulo: 'Peça / Serviço' },
+          { titulo: 'NF / OS / Documento' }, { titulo: 'Litros', tipo: 'decimal' },
+          { titulo: 'Valor', tipo: 'moeda' }],
+        linhas: d.lancamentos.map(function (l) {
+          return [l.data, l.tipo, l.naturezaOficina || '', l.detalheOficina || '', l.documento,
+            l.litros, l.valor];
+        }),
+        // Coluna 0 nula: quem escreve "TOTAL" no rodapé é o renderizador logo acima.
+        totais: [null, null, null, null, null,
+          d.lancamentos.reduce(function (s, l) { return s + l.litros; }, 0),
+          d.lancamentos.reduce(function (s, l) { return s + l.valor; }, 0)]
+      };
+
+      el('saidaConsulta').innerHTML =
+        '<div class="cartao"><b>' + esc(d.placa) + '</b>' + (d.patrimonio ? ' • Patrimônio ' + esc(d.patrimonio) : '') + ' — ' + esc(d.descricao) +
+        ' <span class="chip">' + esc(d.categoria) + '</span> ' +
+        '<span class="chip">' + esc(d.centro) + '</span>' +
+        (d.ultimoOdometro ? '<div class="sub2" style="margin-top:6px">Última leitura: ' +
+          num(d.ultimoOdometro.km) + ' km em ' + esc(d.ultimoOdometro.data) + '</div>' : '') +
+        '</div>' +
+        '<div class="kpis">' + kpis + '</div>' +
+        tabela(extrato, 'Sem lançamentos no período.');
+    }).withFailureHandler(falha).webConsultaVeiculo(TOKEN, el('consPlaca').value);
+  }
+
+  function telaVeiculos() {
+    el('tela').innerHTML =
+      '<h2 class="titulo">Veículos</h2>' +
+      '<p class="sub">Cadastro que alimenta todos os relatórios.</p>' +
+      '<div class="barra">' +
+        '<div><label for="busca">Buscar por placa, patrimônio, modelo ou centro</label>' +
+          '<input type="text" id="busca" placeholder="ex.: 15482, FIORINO, Loja 08, RYP"></div>' +
+        (SESSAO && SESSAO.perfil === 'ADMIN' ? '<div style="flex:0 0 auto">' +
+          '<button class="acao" onclick="abrirFormVeiculo()">➕ Novo veículo</button> ' +
+          '<button class="acao secundaria" onclick="abrirClassificarLote()">🏷️ Classificar em lote</button>' +
+          '</div>' : '') +
+      '</div>' +
+      '<div id="formVeiculo"></div>' +
+      '<div id="loteVeiculos"></div>' +
+      '<div id="saidaVeiculos"><div class="carregando">carregando…</div></div>';
+    var timer = null;
+    el('busca').addEventListener('input', function () {
+      clearTimeout(timer);
+      timer = setTimeout(rodarVeiculos, 300);
+    });
+    rodarVeiculos();
+  }
+
+  /**
+   * Classificar vários veículos de uma vez.
+   *
+   * O filtro por grupo de frota sai da CATEGORIA do cadastro: sem ela
+   * preenchida, "Frota Entregas" volta vazio e parece defeito. Abrir 30
+   * cadastros à mão para arrumar isso é onde a pessoa desiste.
+   */
+  function abrirClassificarLote() {
+    el('loteVeiculos').innerHTML =
+      '<div class="cartao" style="max-width:760px">' +
+        '<b>Classificar veículos em lote</b>' +
+        '<p class="sub" style="margin:6px 0 10px">Cole as placas ou os números de ' +
+          'patrimônio — um por linha (vírgula e ponto e vírgula também servem) — e ' +
+          'escolha a categoria. Só a categoria é alterada; o resto do cadastro não ' +
+          'é tocado.</p>' +
+        '<div class="linha">' +
+          '<div><label for="loteCategoria">Categoria</label>' +
+            seletor('loteCategoria', OPCOES.categorias) + '</div>' +
+        '</div>' +
+        '<label for="lotePlacas" style="margin-top:10px">Placas / patrimônios</label>' +
+        '<textarea id="lotePlacas" rows="8" style="width:100%;font-family:ui-monospace,monospace" ' +
+          'placeholder="MCZ2627&#10;QHK 4E72&#10;15482"></textarea>' +
+        '<div class="sub2" style="margin-top:6px">A placa é procurada como está no ' +
+          'cadastro. Placa gravada em par (cavalo-carreta) deve ser colada inteira, ' +
+          'do mesmo jeito que está lá.</div>' +
+        '<div style="display:flex;gap:8px;margin-top:12px;flex-wrap:wrap">' +
+          '<button class="acao" id="btnLote" onclick="classificarLote()">Classificar</button>' +
+          '<button class="acao secundaria" onclick="el(\'loteVeiculos\').innerHTML=\'\'">Cancelar</button>' +
+        '</div>' +
+        '<div id="msgLote" style="margin-top:10px"></div>' +
+      '</div>';
+    el('loteVeiculos').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  }
+
+  function classificarLote() {
+    var botao = el('btnLote');
+    botao.disabled = true; botao.textContent = 'classificando…';
+    google.script.run.withSuccessHandler(function (r) {
+      botao.disabled = false; botao.textContent = 'Classificar';
+      el('msgLote').innerHTML =
+        '<div class="' + (r.ok ? 'ok-caixa' : 'erro-caixa') + '">' + esc(r.mensagem) + '</div>' +
+        // Quem não foi encontrado aparece item por item: "3 não encontrados"
+        // sem dizer QUAIS obriga a conferir os 30 na mão.
+        ((r.naoEncontrados && r.naoEncontrados.length)
+          ? '<div class="aviso" style="margin-top:8px">Não encontrados no cadastro: <b>' +
+            esc(r.naoEncontrados.join(', ')) + '</b>. Confira se a placa está escrita ' +
+            'como no cadastro.</div>'
+          : '');
+      if (r.ok && r.alterados && r.alterados.length) rodarVeiculos();
+    }).withFailureHandler(function (e) {
+      botao.disabled = false; botao.textContent = 'Classificar';
+      el('msgLote').innerHTML = '<div class="erro-caixa">' + esc(e.message) + '</div>';
+    }).webClassificarVeiculos(TOKEN, el('loteCategoria').value, el('lotePlacas').value);
+  }
+
+  function rodarVeiculos() {
+    google.script.run
+      .withSuccessHandler(function (dados) {
+        // Coluna de acao so para ADMIN: quem nao pode salvar nao ganha um botao
+        // que vai falhar no servidor.
+        if (SESSAO && SESSAO.perfil === 'ADMIN' && dados.linhas && dados.linhas.length) {
+          dados = {
+            colunas: dados.colunas.concat([{ titulo: '' }]),
+            linhas: dados.linhas.map(function (l) {
+              return l.concat(['<button class="acao secundaria" style="padding:4px 10px" ' +
+                'onclick="editarVeiculo(' + jsArg(l[0]) + ')">editar</button>']);
+            }),
+            totais: dados.totais ? dados.totais.concat([null]) : null,
+            mensagem: dados.mensagem,
+          };
+        }
+        el('saidaVeiculos').innerHTML = tabela(dados, undefined, { html: true });
+      })
+      .withFailureHandler(falha)
+      .webVeiculos(TOKEN, el('busca') ? el('busca').value : '');
+  }
+
+  /**
+   * Abre o formulario para cadastro OU edicao.
+   *
+   * Antes so existia "Novo veiculo": o webSalvarVeiculo do servidor sempre soube
+   * editar (localiza pela placa e preserva o que nao vem no formulario), mas a
+   * tela nunca carregava um veiculo existente. Trocar o centro de custo ou
+   * desativar um veiculo so dava na mao, direto na aba.
+   */
+  function abrirFormVeiculo(veiculo) {
+    var v = veiculo || {};
+    var edicao = !!v.placa;
+    el('formVeiculo').innerHTML =
+      '<div class="cartao" style="max-width:660px">' +
+        '<b>' + (edicao ? 'Editar ' + esc(v.placa) : 'Novo veículo') + '</b>' +
+        '<div class="linha">' +
+          '<div><label for="vPlaca">Placa / ID</label><input type="text" id="vPlaca"' +
+            (edicao ? ' value="' + esc(v.placa) + '" readonly style="background:#F3F1F0"' : '') + '></div>' +
+          '<div><label for="vDescricao">Descrição</label><input type="text" id="vDescricao" value="' +
+            esc(v.descricao || '') + '"></div>' +
+        '</div>' +
+        '<div class="linha">' +
+          '<div><label for="vCategoria">Categoria</label>' +
+            seletor('vCategoria', OPCOES.categorias) + '</div>' +
+          '<div><label for="vCentro">Centro de custo</label>' +
+            seletor('vCentro', OPCOES.centros) + '</div>' +
+        '</div>' +
+        '<div class="linha">' +
+          '<div><label for="vDepreciacao">Depreciação mensal</label>' +
+            '<input type="number" id="vDepreciacao" step="0.01" min="0" value="' + (Number(v.depreciacao) || 0) + '"></div>' +
+          '<div><label for="vSeguro">Seguro</label>' +
+            '<input type="number" id="vSeguro" step="0.01" min="0" value="' + (Number(v.seguro) || 0) + '"></div>' +
+        '</div>' +
+        '<div class="linha">' +
+          '<div><label for="vIpva">IPVA anual</label>' +
+            '<input type="number" id="vIpva" step="0.01" min="0" value="' + (Number(v.ipva) || 0) + '">' +
+            '<div class="sub2">O mapa cobra 1/12 por mês.</div></div>' +
+          '<div><label for="vPreco">Preço comb. próprio</label>' +
+            '<input type="number" id="vPreco" step="0.001" min="0" value="' + (Number(v.precoCombustivel) || 0) + '"></div>' +
+          '<div><label for="vCodigo">Código patrimônio</label>' +
+            '<input type="text" id="vCodigo" value="' + esc(v.codigo || '') + '"></div>' +
+        '</div>' +
+        '<div class="linha">' +
+          '<div><label for="vCombustivel">Combustível</label>' +
+            '<select id="vCombustivel"><option value=""></option>' +
+            (CONFIG.combustiveis || []).map(function (c) {
+              return '<option' + (String(v.combustivel || '') === c ? ' selected' : '') + '>' +
+                esc(c) + '</option>'; }).join('') + '</select>' +
+            '<div class="sub2">Sai como G, D ou F na coluna "Tipo Com." do relatório ' +
+            'operacional que vai para a contabilidade.</div></div>' +
+        '</div>' +
+        // O vínculo carreta -> cavalo (V4.42). Só aparece para carreta: um
+        // campo de cavalo num truck convidaria a preencher o que o servidor
+        // recusa. Quem decide é o servidor; aqui é só o que a pessoa vê.
+        '<div class="linha" id="linhaCavalo" style="display:none">' +
+          '<div><label for="vCavalo">Cavalo do conjunto</label>' +
+            '<input type="text" id="vCavalo" list="listaCavalos" value="' +
+            esc(v.cavalo || '') + '" placeholder="placa do cavalo mecânico">' +
+            datalistVeiculos('listaCavalos', true) +
+            '<div class="sub2">A carreta aponta o cavalo que a puxa. É isso que monta ' +
+            'o conjunto no painel da frota — o KM e o km/L do conjunto são os do ' +
+            'cavalo, porque carreta não tem odômetro.</div></div>' +
+        '</div>' +
+        '<div class="linha">' +
+          '<div><label for="vAtivo">Situação</label>' +
+            seletor('vAtivo', ['ATIVO', 'INATIVO']) + '</div>' +
+          '<div style="flex:2"><div class="sub2" style="margin-top:26px">' +
+            'Veículo inativo não aceita lançamento novo, mas continua no histórico.</div></div>' +
+        '</div>' +
+        '<div style="display:flex;gap:8px;margin-top:14px;flex-wrap:wrap">' +
+          '<button class="acao" onclick="salvarVeiculo()">Salvar</button>' +
+          '<button class="acao secundaria" onclick="el(\'formVeiculo\').innerHTML=\'\'">Cancelar</button>' +
+          (edicao ? '<button class="acao perigo" style="margin-left:auto" onclick="excluirVeiculo()">🗑️ Excluir veículo</button>' : '') +
+        '</div>' +
+        '<div id="msgVeiculo" style="margin-top:10px"></div>' +
+      '</div>';
+    // seletor() nao aceita valor inicial: posicionar depois de montar e o que
+    // impede um veiculo inativo de reaparecer como ativo ao ser editado.
+    if (edicao) {
+      definirSelect('vCategoria', v.categoria);
+      definirSelect('vCentro', v.centro);
+      definirSelect('vAtivo', v.ativo === false ? 'INATIVO' : 'ATIVO');
+    }
+    if (el('vCategoria')) el('vCategoria').onchange = ajustarCampoCavalo;
+    ajustarCampoCavalo();
+    el('formVeiculo').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  }
+
+  /**
+   * Mostra o campo do cavalo só para carreta.
+   *
+   * A regra é a MESMA do servidor (`ehCategoriaCarreta_`): o nome da categoria
+   * começa com "Carreta". Repetida aqui porque a tela não pode consultar o
+   * servidor a cada tecla — e por isso quem manda continua sendo o servidor:
+   * se as duas discordarem, o cadastro é recusado com a razão, não aceito
+   * errado.
+   */
+  function ehCarretaNaTela(categoria) {
+    return String(categoria || '').trim().toUpperCase()
+      .normalize('NFD').replace(/[\u0300-\u036f]/g, '').indexOf('CARRETA') === 0;
+  }
+
+  function ajustarCampoCavalo() {
+    var linha = el('linhaCavalo');
+    if (!linha) return;
+    var ehCarreta = ehCarretaNaTela(el('vCategoria') ? el('vCategoria').value : '');
+    linha.style.display = ehCarreta ? '' : 'none';
+    // Trocar a categoria de carreta para outra coisa esvazia o campo: deixar a
+    // placa do cavalo escondida num truck gravaria um vínculo que o servidor
+    // recusa, e a pessoa não veria por quê.
+    if (!ehCarreta && el('vCavalo')) el('vCavalo').value = '';
+  }
+
+  function definirSelect(id, valor) {
+    var campo = el(id);
+    if (!campo || valor === undefined || valor === null) return;
+    var alvo = String(valor).trim().toUpperCase();
+    for (var i = 0; i < campo.options.length; i++) {
+      if (String(campo.options[i].value).trim().toUpperCase() === alvo) {
+        campo.selectedIndex = i;
+        return;
+      }
+    }
+  }
+
+  /** Carrega o cadastro completo antes de abrir o formulario de edicao. */
+  function editarVeiculo(placa) {
+    google.script.run
+      .withSuccessHandler(function (v) {
+        if (!v) { status('Veículo não encontrado: ' + placa); return; }
+        abrirFormVeiculo(v);
+      })
+      .withFailureHandler(falha)
+      .webVeiculo(TOKEN, placa);
+  }
+
+  function salvarVeiculo() {
+    google.script.run
+      .withSuccessHandler(function (r) {
+        el('msgVeiculo').innerHTML = '<div class="' + (r.ok ? 'ok-caixa' : 'erro-caixa') + '">' +
+          esc(r.mensagem) + '</div>';
+        if (r.ok) {
+          rodarVeiculos();
+          status(r.mensagem);
+        }
+      })
+      .withFailureHandler(function (erro) {
+        el('msgVeiculo').innerHTML = '<div class="erro-caixa">' + esc(erro.message) + '</div>';
+      })
+      .webSalvarVeiculo(TOKEN, {
+        placa: el('vPlaca').value, descricao: el('vDescricao').value,
+        categoria: el('vCategoria').value, centro: el('vCentro').value,
+        codigo: el('vCodigo').value, depreciacao: el('vDepreciacao').value,
+        seguro: el('vSeguro').value,
+        precoCombustivel: el('vPreco').value,
+        ipva: el('vIpva') ? el('vIpva').value : 0,
+        combustivel: el('vCombustivel') ? el('vCombustivel').value : '',
+        cavalo: el('vCavalo') ? el('vCavalo').value : '',
+        ativo: !el('vAtivo') || el('vAtivo').value !== 'INATIVO'
+      });
+  }
+
+  /**
+   * V4.8: exclusão de veículo. O servidor recusa quando há histórico em período fechado
+   * (aí o caminho é INATIVAR) e pede confirmação extra quando há lançamentos no período aberto.
+   */
+  function excluirVeiculo() {
+    var placa = el('vPlaca').value;
+    if (!placa) return;
+    el('msgVeiculo').innerHTML =
+      '<div class="cartao" style="border:2px solid #A52422;margin:0">' +
+        '<b style="color:#A52422">Excluir o veículo ' + esc(placa) + '?</b>' +
+        '<div class="sub2" style="margin:6px 0">Se ele tiver histórico em meses fechados, a exclusão é recusada: ' +
+          'nesse caso use Situação INATIVO, que preserva os relatórios.</div>' +
+        '<label for="motivoVeiculo">Justificativa (obrigatória, mínimo 10 caracteres)</label>' +
+        '<textarea id="motivoVeiculo" rows="2"></textarea>' +
+        '<div style="display:flex;align-items:center;gap:8px;margin-top:8px">' +
+          '<input type="checkbox" id="excluirLancVeiculo" style="width:auto">' +
+          '<label for="excluirLancVeiculo" style="margin:0;font-weight:400">Excluir também os lançamentos dele no período aberto</label></div>' +
+        '<div style="display:flex;gap:8px;margin-top:10px">' +
+          '<button class="acao perigo" id="btnConfirmaVeiculo" onclick="confirmarExclusaoVeiculo()">🗑️ Confirmar exclusão</button>' +
+          '<button class="acao secundaria" onclick="el(\'msgVeiculo\').innerHTML=\'\'">Cancelar</button>' +
+        '</div><div id="msgExclVeiculo" style="margin-top:8px"></div>' +
+      '</div>';
+    el('motivoVeiculo').focus();
+  }
+
+  function confirmarExclusaoVeiculo() {
+    var placa = el('vPlaca').value;
+    var motivo = el('motivoVeiculo').value.trim();
+    if (motivo.length < 10) {
+      el('msgExclVeiculo').innerHTML = '<div class="erro-caixa">Escreva a justificativa com pelo menos 10 caracteres.</div>';
+      return;
+    }
+    el('btnConfirmaVeiculo').disabled = true;
+    el('msgExclVeiculo').innerHTML = '<div class="sub2">excluindo…</div>';
+    google.script.run.withSuccessHandler(function (r) {
+      el('btnConfirmaVeiculo').disabled = false;
+      if (!r.ok && r.precisaConfirmarLancamentos) {
+        el('msgExclVeiculo').innerHTML = '<div class="aviso">' + esc(r.mensagem) +
+          ' Marque a opção "Excluir também os lançamentos" e confirme de novo.</div>';
+        return;
+      }
+      if (!r.ok) { el('msgExclVeiculo').innerHTML = '<div class="erro-caixa">' + esc(r.mensagem) + '</div>'; return; }
+      el('formVeiculo').innerHTML = '<div class="ok-caixa" style="max-width:660px">' + esc(r.mensagem) + '</div>';
+      status(r.mensagem);
+      rodarVeiculos();
+    }).withFailureHandler(function (e) {
+      el('btnConfirmaVeiculo').disabled = false;
+      el('msgExclVeiculo').innerHTML = '<div class="erro-caixa">' + esc(e.message) + '</div>';
+    }).webExcluirVeiculo(TOKEN, placa, motivo, !!el('excluirLancVeiculo').checked);
+  }
+

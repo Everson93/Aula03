@@ -1,0 +1,188 @@
+  // ------------------------------------------- período aberto (mês civil)
+  function carregarPeriodo() {
+    google.script.run.withSuccessHandler(function (p) {
+      var cartao = el('cartaoPeriodo');
+      if (!cartao) return;
+      cartao.innerHTML =
+        '<b>📅 Período aberto</b> <span class="chip">' + esc(p.mesExtenso) + '</span>' +
+        '<p class="sub2" style="margin:6px 0 0">' + esc(dataBR(p.inicio)) + ' a ' + esc(dataBR(p.fim)) +
+          ' — o período é sempre o mês civil (dia 1 ao último dia do mês).</p>' +
+        (p.fusoScript && p.fusoPlanilha && p.fusoScript !== p.fusoPlanilha
+          ? '<div class="erro-caixa" style="margin-top:6px">Fuso do script (' + esc(p.fusoScript) +
+            ') diferente do fuso da planilha (' + esc(p.fusoPlanilha) + '). Por isso o início aparece um dia antes. ' +
+            'Os dois precisam ser iguais: o da planilha muda em Arquivo → Configurações; o do script, em ' +
+            'Configurações do projeto (e depois publique uma nova versão).</div>'
+          : '');
+    }).withFailureHandler(function (e) {
+      if (el('cartaoPeriodo')) el('cartaoPeriodo').innerHTML = '<div class="erro-caixa">' + esc(e.message) + '</div>';
+    }).webPeriodo(TOKEN);
+  }
+
+  function zerarSistema(botao) {
+    var escopo = el('zerarEscopo').value;
+    var confirmacao = el('zerarConfirma').value;
+    var caixa = el('zerarMsg');
+    if (String(confirmacao).trim().toUpperCase() !== 'APAGAR TUDO') {
+      caixa.innerHTML = '<div class="erro-caixa">Digite exatamente APAGAR TUDO no campo acima para confirmar.</div>';
+      return;
+    }
+    // Sem confirm() do navegador: em alguns ambientes o Google bloqueia a janela e a
+    // ação era cancelada em silêncio. A confirmação é o texto digitado.
+    botao.disabled = true;
+    caixa.innerHTML = '<div class="aviso">Criando o backup e apagando… isso pode levar até 2 minutos. Não feche a página.</div>';
+    google.script.run.withSuccessHandler(function (r) {
+      botao.disabled = false;
+      caixa.innerHTML = '<div class="' + (r.ok ? 'ok-caixa' : 'erro-caixa') + '">' + esc(r.mensagem) + '</div>';
+      status(r.ok ? 'Sistema zerado.' : 'Zerar não concluído — veja a mensagem.', !r.ok);
+      if (r.ok) setTimeout(function () { location.reload(); }, 8000);
+    }).withFailureHandler(function (e) {
+      botao.disabled = false;
+      caixa.innerHTML = '<div class="erro-caixa">' + esc(e.message) + '</div>';
+    }).webZerarSistema(TOKEN, escopo, confirmacao, !!(el('zerarLog') && el('zerarLog').checked));
+  }
+
+  function salvarParametro(nome, campo) {
+    google.script.run
+      .withSuccessHandler(function (r) {
+        status(r.mensagem, !r.ok);
+        // Mudou o período: o formulário de lançamento precisa das novas datas-limite.
+        if (r.ok && r.recarregar) setTimeout(function () { location.reload(); }, 2500);
+      })
+      .withFailureHandler(function (erro) { status(erro.message, true); })
+      .webSalvarParametro(TOKEN, nome, el(campo).value);
+  }
+
+  function rodarExportacao(botao) {
+    botao.disabled = true;
+    status('Gerando PDF…');
+    google.script.run
+      .withSuccessHandler(function (r) {
+        botao.disabled = false;
+        statusHtml('PDF gerado: ' + esc(r.mensagem) +
+          ' — <a href="' + esc(r.url) + '" target="_blank" rel="noopener">abrir no Drive</a>');
+      })
+      .withFailureHandler(function (erro) { botao.disabled = false; status(erro.message, true); })
+      .webExportarPdf(TOKEN, el('expAba').value);
+  }
+
+  function rodarEnvio(botao) {
+    var destino = el('expEmails').value.trim();
+    if (!destino) { status('Informe pelo menos um e-mail.', true); return; }
+    botao.disabled = true;
+    status('Gerando o PDF e enviando…');
+    google.script.run
+      .withSuccessHandler(function (r) { botao.disabled = false; status(r.mensagem); })
+      .withFailureHandler(function (erro) { botao.disabled = false; status(erro.message, true); })
+      .webEnviarEmail(TOKEN, destino, el('expAba').value);
+  }
+
+  function telaUsuarios() {
+    carregando('carregando usuários…');
+    google.script.run.withSuccessHandler(function (usuarios) {
+      var linhas = usuarios.map(function(u){
+        return '<tr><td>' + esc(u.email) + '</td><td>' + esc(u.nome) + '</td><td>' + esc(u.perfil) + '</td><td>' + esc(u.ativo) + '</td><td>' + esc(u.trocarSenha || 'NAO') + '</td>' +
+          '<td style="display:flex;gap:6px"><button class="acao secundaria" style="padding:6px 8px" data-email="' + esc(u.email) + '" onclick="editarUsuario(this.getAttribute(\'data-email\'))">Editar</button>' +
+          '<button class="acao perigo" style="padding:6px 8px" data-email="' + esc(u.email) + '" onclick="excluirUsuario(this.getAttribute(\'data-email\'))">Excluir</button></td></tr>';
+      }).join('');
+      window.USUARIOS_CACHE = usuarios;
+      window.USUARIO_EMAIL_ORIGINAL = '';
+      el('tela').innerHTML =
+        '<h2 class="titulo">Usuários e permissões</h2>' +
+        '<p class="sub">Cadastre quem pode acessar o Web App e escolha o perfil. O e-mail é a identidade do usuário e não é renomeado depois do cadastro.</p>' +
+        '<div class="cartao" style="max-width:720px">' +
+          '<div style="display:flex;justify-content:flex-end;margin-bottom:6px"><button class="acao secundaria" onclick="novoUsuario()">＋ Novo usuário</button></div>' +
+          '<div class="linha"><div><label>E-mail</label><input id="uEmail" type="email"></div><div><label>Nome</label><input id="uNome"></div></div>' +
+          '<div class="linha"><div><label>Perfil</label><select id="uPerfil"><option>CONSULTA</option><option>OPERADOR</option><option>ADMIN</option></select></div>' +
+          '<div><label>Ativo</label><select id="uAtivo"><option value="SIM">SIM</option><option value="NAO">NÃO</option></select></div></div>' +
+          '<label>Senha temporária</label><div style="display:flex;gap:8px">' +
+            '<input id="uSenhaTemp" type="password" minlength="10" maxlength="128" autocomplete="new-password" placeholder="Digite a senha que será entregue ao usuário">' +
+            '<button class="acao secundaria" type="button" style="flex:0 0 auto" onclick="gerarSenhaUsuario()">Gerar</button>' +
+            '<button class="acao secundaria" type="button" style="flex:0 0 auto" onclick="alternarSenhaUsuario()">Mostrar</button></div>' +
+          '<div class="sub2">No novo cadastro ou em “Redefinir senha”, o ADMIN pode definir esta senha. Se ficar vazia, o sistema gera uma automaticamente. O usuário será obrigado a trocá-la no primeiro acesso.</div>' +
+          '<label>Observação</label><input id="uObs">' +
+          '<div style="display:flex;gap:8px;margin-top:14px;flex-wrap:wrap"><button class="acao" onclick="salvarUsuario(false)">Salvar usuário</button>' +
+          '<button class="acao secundaria" onclick="salvarUsuario(true)">Redefinir senha</button></div>' +
+          '<div id="uMsg" style="margin-top:10px"></div></div>' +
+        '<div class="cartao" style="padding:0;overflow:hidden"><div class="rolagem"><table><thead><tr><th>E-mail</th><th>Nome</th><th>Perfil</th><th>Ativo</th><th>Trocar senha</th><th></th></tr></thead><tbody>' +
+          (linhas || '<tr><td colspan="6">Nenhum usuário.</td></tr>') + '</tbody></table></div></div>';
+    }).withFailureHandler(falha).webUsuarios(TOKEN);
+  }
+
+  function novoUsuario() {
+    window.USUARIO_EMAIL_ORIGINAL = '';
+    ['uEmail','uNome','uObs','uSenhaTemp'].forEach(function(id){ if(el(id)) el(id).value=''; });
+    if(el('uEmail')) { el('uEmail').readOnly=false; el('uEmail').focus(); }
+    if(el('uPerfil')) el('uPerfil').value='CONSULTA';
+    if(el('uAtivo')) el('uAtivo').value='SIM';
+    if(el('uMsg')) el('uMsg').innerHTML='';
+  }
+
+  function editarUsuario(email) {
+    var u=(window.USUARIOS_CACHE||[]).filter(function(x){return String(x.email).toLowerCase()===String(email).toLowerCase();})[0];
+    if(!u)return;
+    window.USUARIO_EMAIL_ORIGINAL = String(u.email || '').toLowerCase();
+    el('uEmail').value=u.email; el('uEmail').readOnly=true;
+    el('uNome').value=u.nome; el('uPerfil').value=u.perfil;
+    el('uAtivo').value=String(u.ativo).toUpperCase()==='NAO'?'NAO':'SIM'; el('uObs').value=u.observacao||'';
+    if(el('uSenhaTemp')) el('uSenhaTemp').value='';
+    el('uMsg').innerHTML='<div class="aviso">Editando <b>'+esc(u.email)+'</b>. Para trocar o e-mail, crie um novo usuário e desative este cadastro.</div>';
+    window.scrollTo({top:0,behavior:'smooth'});
+  }
+
+  function salvarUsuario(redefinir) {
+    var senhaTemp = el('uSenhaTemp') ? el('uSenhaTemp').value : '';
+    var ehNovo = !(window.USUARIO_EMAIL_ORIGINAL || '');
+    if ((ehNovo || redefinir === true) && senhaTemp && senhaTemp.length < 10) {
+      el('uMsg').innerHTML='<div class="erro-caixa">A senha temporária precisa ter pelo menos 10 caracteres.</div>';
+      return;
+    }
+    var dados={ email:el('uEmail').value, emailOriginal:window.USUARIO_EMAIL_ORIGINAL||'', nome:el('uNome').value, perfil:el('uPerfil').value,
+      ativo:el('uAtivo').value==='SIM', observacao:el('uObs').value, redefinirSenha:redefinir===true,
+      senhaTemporaria:(ehNovo || redefinir===true) ? senhaTemp : '' };
+    google.script.run.withSuccessHandler(function(r){
+      var extra='';
+      if(r.senhaTemporaria) extra='<br><b>Senha temporária gerada:</b> ' + esc(r.senhaTemporaria) + '<br>Copie agora e entregue ao usuário.';
+      else if(r.ok && r.senhaDefinidaPeloAdmin) extra='<br><b>Senha temporária:</b> definida pelo ADMIN. Entregue ao usuário a senha que você informou.';
+      el('uMsg').innerHTML='<div class="'+(r.ok?'ok-caixa':'erro-caixa')+'">'+esc(r.mensagem)+extra+'</div>';
+      if(r.ok && el('uSenhaTemp')) el('uSenhaTemp').value='';
+      if(r.ok && !redefinir) setTimeout(telaUsuarios,1100);
+    }).withFailureHandler(function(e){el('uMsg').innerHTML='<div class="erro-caixa">'+esc(e.message)+'</div>';})
+      .webSalvarUsuario(TOKEN, dados);
+  }
+
+  function gerarSenhaUsuario() {
+    var campo=el('uSenhaTemp');
+    if(!campo)return;
+    google.script.run.withSuccessHandler(function(r){
+      if(!r||!r.ok){ status((r&&r.mensagem)||'Não foi possível gerar a senha.',true); return; }
+      campo.value=r.senha||''; campo.type='text'; campo.focus(); campo.select();
+      status('Senha temporária gerada. Copie e entregue ao usuário.');
+    }).withFailureHandler(function(e){status(e.message,true);}).webGerarSenhaTemporaria(TOKEN);
+  }
+
+  function alternarSenhaUsuario() {
+    var campo=el('uSenhaTemp'); if(!campo)return;
+    campo.type = campo.type === 'password' ? 'text' : 'password';
+  }
+
+  function excluirUsuario(email) {
+    email=String(email||'').trim().toLowerCase();
+    if(!email)return;
+    if(!confirm('Excluir o usuário '+email+' do Sistema de Frota?\n\nO acesso ao Web App será revogado e as proteções serão sincronizadas.'))return;
+    var confirma=prompt('Para confirmar a exclusão, digite exatamente o e-mail do usuário:\n\n'+email);
+    if(String(confirma||'').trim().toLowerCase()!==email){ status('Exclusão cancelada: confirmação não confere.',true); return; }
+    google.script.run.withSuccessHandler(function(r){
+      status(r.mensagem,!r.ok);
+      if(r.ok){ window.USUARIO_EMAIL_ORIGINAL=''; setTimeout(telaUsuarios,500); }
+    }).withFailureHandler(function(e){status(e.message,true);}).webExcluirUsuario(TOKEN,email,confirma);
+  }
+
+  function telaLog() {
+    carregando();
+    google.script.run.withSuccessHandler(function (dados) {
+      el('tela').innerHTML =
+        '<h2 class="titulo">Atividade</h2>' +
+        '<p class="sub">Quem fez o quê, do mais recente para o mais antigo.</p>' +
+        tabela(dados, 'Nenhuma atividade registrada ainda.');
+    }).withFailureHandler(falha).webLog(TOKEN, 80);
+  }
