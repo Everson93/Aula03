@@ -5991,6 +5991,94 @@ Com a ordem do meu fixture, os dois códigos davam o mesmo resultado.
 **Precisa rodar "Instalar / atualizar sistema"**: abas novas (Paletes Mensal,
 Plano de Manutenção, Manutenções Realizadas) e colunas novas.
 
+## V5.1.0 — CTe de terceiros
+
+A fase 2, combinada desde novembro. O usuário acrescentou uma condição ao
+pedir: **"só não altere o relatório da contabilidade"**. Ela virou regra
+estática, não recomendação.
+
+### Por que o CTe fica fora do Resumo
+
+Frete de terceiro é nota de **outra empresa**. Dentro do Resumo, o R$/km
+passaria a somar quilômetro que a frota própria não rodou, e o documento que vai
+para a contabilidade mudaria de valor por causa de uma nota que não é nossa.
+
+O CTe vive em aba própria e aparece em relatório próprio. O que se quer dele é a
+**comparação**: quanto custou o palete da Loja 08 com a Vieira, contra quanto
+custa com caminhão nosso. Para isso não é preciso misturar — e misturar
+destruiria justamente a comparação.
+
+Quatro funções estão proibidas de enxergar o CTe, por regra:
+`dadosFechamento_`, `relatorioOperacionalVeiculos_`, `atualizarResumoSemLock_` e
+`snapshotIntegridadeBase_`. O mutante que põe um `lerCtes_()` dentro do
+documento da contabilidade morre.
+
+### O leitor de XML
+
+O CTe é padrão nacional (MOC 3.00), então dá para escrever o parser sem ver o
+arquivo do usuário — ao contrário da planilha de paletes, onde a suposição custou
+uma versão.
+
+A armadilha aqui é o **namespace**: o CTe declara
+`xmlns="http://www.portalfiscal.inf.br/cte"`, e `getChild('ide')` devolve `null`
+sem reclamar. Um leitor que esqueça disso não quebra — ele lê **tudo** como
+vazio, o total dá zero e não aparece um único erro na tela. Por isso a descida é
+pelo **nome local**, ignorando namespace: evita a classe inteira de erro e ainda
+aguenta arquivo salvo sem o namespace.
+
+Decisões que o parser toma e que a suíte prende:
+
+- o valor é **`vTPrest`** (o frete), não `vCarga` (a mercadoria). No fixture são
+  R$ 1.850 contra R$ 98.000 — trocar os dois não dá erro, dá um número;
+- **`cUnid` 03** (unidade) vira volume; `01` (peso) não. Sem o filtro, 28
+  paletes viravam 18.028;
+- **cancelado e denegado** (cStat ≠ 100) não entram. Entrar e "descontar"
+  depois deixaria o total certo e a lista errada, que é a pior combinação para
+  auditar;
+- a **chave de acesso** é o que impede o mesmo CTe de entrar duas vezes quando a
+  pasta recebe o lote de novo. Gravada como TEXTO: 44 dígitos em formato
+  numérico viram notação científica e a chave deixa de casar com ela mesma.
+
+### A loja do frete: só por CNPJ
+
+O CTe vai para uma **filial**, e a ligação com o centro de custo é o **CNPJ do
+destinatário**. A aba Centros ganhou a coluna CNPJ.
+
+Casar por nome ou por município seria pior que não casar: a Loja 08 e a 14 são as
+duas de Joinville, a 02 e a 03 as duas de Araranguá, e a razão social é a mesma
+em todas. CTe sem par fica em branco, aparece na lista da tela **e** numa linha
+própria do relatório — escondê-lo faria o total divergir do da aba sem
+explicação nenhuma.
+
+### O relatório
+
+**Frota própria x terceiro**, lado a lado por loja: paletes próprios, R$/palete
+próprio, CTe, paletes de terceiro, frete e R$/palete de terceiro, mais a
+diferença. A diferença só aparece quando os **dois** lados existem — mostrar
+"−100%" para quem só tem um seria convidar a uma decisão sem base.
+
+### Um defeito meu, achado pela suíte
+
+Acrescentar a coluna CNPJ quebrou `criarCentro_`, que gravava quatro valores num
+intervalo de cinco. `conferir_cadastro_loja.js` pegou. A correção não foi
+acrescentar o quinto valor: a linha passou a ser montada **por índice de
+coluna**, para que a próxima coluna não exija lembrar deste ponto.
+
+### Duas armadilhas conhecidas que me pegaram de novo
+
+- `instanceof Date` numa prova: o `Date` nasce dentro do `vm` e o construtor de
+  lá é outro objeto. A prova media o realm, não a data. `Object.prototype.
+  toString.call()`, como o CLAUDE.md manda.
+- uma regra estática com janela de N caracteres alcançou a **função seguinte** e
+  acusou uma chamada que não existe. Recorte até a próxima função, com prova de
+  que o recorte não saiu vazio.
+
+56 suítes, 2.455 provas. 38 novas em `conferir_cte_terceiros.js`. 10 mutantes
+mortos.
+
+**Precisa rodar "Instalar / atualizar sistema"**: aba CTe Terceiros e a coluna
+CNPJ no cadastro de lojas.
+
 # Pendente
 
 - **IPVA contado duas vezes no Resumo.** O usuário confirmou em 30/10/2026

@@ -47,6 +47,10 @@ const ABAS = {
   // V5.0: paletes enviados a cada loja na competencia. E o DRIVER do rateio do
   // deposito: antes o percentual era digitado a mao. Ver percentuaisDePaletes_.
   PALETES_MENSAL: 'Paletes Mensal',
+  // V5.1: conhecimentos de transporte emitidos por TERCEIRO. Fica fora do
+  // Resumo e do lacre de propósito: é nota de outro, e o documento da
+  // contabilidade não pode mudar por causa dela.
+  CTE_TERCEIROS: 'CTe Terceiros',
   // Manutenção preventiva (20_Preventiva): o plano por categoria e o registro
   // do que foi feito. O vencimento é calculado, não guardado.
   PLANO_MANUTENCAO: 'Plano de Manutenção',
@@ -478,7 +482,7 @@ const TELAS_POR_PERFIL = {
     'veiculos', 'centros', 'fornecedores', 'pendencias'],
   ADMIN: ['inicio', 'lancar', 'lancamentos', 'bomba', 'consulta', 'preventiva',
     'relatorios', 'resumo', 'rateio', 'orcamento',
-    'veiculos', 'fornecedores', 'centros', 'pendencias', 'depreciacao', 'paletes', 'pedagio',
+    'veiculos', 'fornecedores', 'centros', 'pendencias', 'depreciacao', 'paletes', 'cte', 'pedagio',
     'ipva', 'fechamento', 'arquivo', 'saude', 'config', 'usuarios', 'log'],
 };
 
@@ -700,7 +704,7 @@ const BLOQUEIO_LOGIN_SEGUNDOS_ = 600;
 const PREFIXO_FALHA_LOGIN_ = 'LOGIN_FAIL_V46_';
 
 /** Blindagem operacional V4: saúde, autorreparo e backups sem abrir o editor. */
-const VERSAO_SISTEMA = '5.0.0';
+const VERSAO_SISTEMA = '5.1.0';
 const PASTA_BACKUPS_SISTEMA_ = 'Backups Sistema Frota';
 const PREFIXO_BACKUP_SISTEMA_ = 'Sistema_Frota_BACKUP_';
 const MAX_BACKUPS_SISTEMA_ = 30;
@@ -2028,7 +2032,11 @@ CABECALHOS[ABAS.CENTROS] = ['Centro de Custo', '% Rateio Depósito', 'Recebe Rat
   // V4.36: loja onde o veiculo NAO abastece. Acrescentada no fim, como sempre:
   // nenhuma coluna existente muda de letra e as formulas antigas (Centros!B)
   // continuam valendo.
-  'Combustível'];
+  'Combustível',
+  // V5.1: CNPJ da loja. E a chave que liga o CTe de terceiro a ela — o
+  // destinatario do conhecimento e a filial, nao o grupo. Acrescentada no FIM,
+  // como sempre: nenhuma coluna existente muda de letra.
+  'CNPJ'];
 CABECALHOS[ABAS.VEICULOS] = ['Placa / ID', 'Descrição', 'Categoria', 'Centro de Custo',
   'Código Patrimônio', 'Depreciação Mensal', 'Emplacamento (não usado)', 'Seguro', 'Bônus',
   'Preço Comb. Próprio', 'Ativo', 'Aba de Origem', 'IPVA Anual', 'Combustível',
@@ -2075,6 +2083,13 @@ LINHAS_MINIMAS[ABAS.RATEIO_MENSAL] = 12000;
 LINHAS_MINIMAS[ABAS.ORCAMENTO] = 12000;
 // 200 bens x 60 competencias: cinco anos sem precisar ampliar.
 LINHAS_MINIMAS[ABAS.DEPRECIACAO_MENSAL] = 12000;
+CABECALHOS[ABAS.CTE_TERCEIROS] = ['Chave de acesso', 'Número', 'Série', 'Emissão',
+  'Competência', 'Emitente', 'CNPJ emitente', 'Destinatário', 'CNPJ destinatário',
+  'Município', 'UF', 'Valor R$', 'Situação', 'Centro de Custo', 'Volumes', 'Arquivo',
+  'Importado em'];
+LARGURAS[ABAS.CTE_TERCEIROS] = [300, 90, 60, 100, 110, 220, 140, 220, 140, 150, 50,
+  110, 90, 160, 90, 220, 150];
+LINHAS_MINIMAS[ABAS.CTE_TERCEIROS] = 12000;
 CABECALHOS[ABAS.PALETES_MENSAL] = ['Competência', 'Centro de Custo', 'Paletes',
   'Atualizado em', 'Responsável',
   'Paletes frota própria', 'Paletes terceiros', 'Viagens', 'KM'];
@@ -2100,7 +2115,7 @@ function montarAbasDeDados_() {
 
   [ABAS.CENTROS, ABAS.VEICULOS, ABAS.LANCAMENTOS, ABAS.ODOMETRO, ABAS.HISTORICO,
    ABAS.FORNECEDORES, ABAS.CARGA_BOMBA, ABAS.RATEIO_MENSAL, ABAS.ORCAMENTO,
-   ABAS.DEPRECIACAO_MENSAL, ABAS.PALETES_MENSAL,
+   ABAS.DEPRECIACAO_MENSAL, ABAS.PALETES_MENSAL, ABAS.CTE_TERCEIROS,
    ABAS.PLANO_MANUTENCAO, ABAS.MANUTENCOES_REALIZADAS]
     .forEach(function (nome) {
       const sheet = aba_(nome, true);
@@ -6239,7 +6254,7 @@ function auditarProtecoesPerfil_() {
   [ABAS.DASHBOARD,ABAS.RATEIO,ABAS.LOG,ABAS.PARAMETROS,ABAS.USUARIOS,
    ABAS.VEICULOS,ABAS.CENTROS,ABAS.HISTORICO,
    ABAS.RATEIO_MENSAL,ABAS.ORCAMENTO,
-   ABAS.DEPRECIACAO_MENSAL,ABAS.PALETES_MENSAL,
+   ABAS.DEPRECIACAO_MENSAL,ABAS.PALETES_MENSAL,ABAS.CTE_TERCEIROS,
    ABAS.PLANO_MANUTENCAO,ABAS.MANUTENCOES_REALIZADAS].forEach(function(n){ exigirFolha(n,admins,[]); });
   exigirFolha(ABAS.RESUMO,operacionais,[]);
   exigirFolha(ABAS.CONSULTA,admins,['B3']);
@@ -6521,7 +6536,7 @@ function organizarAbas_() {
   const ordem = [ABAS.CENTRAL_OPERACIONAL, ABAS.DASHBOARD, ABAS.RESUMO, ABAS.RELATORIOS, ABAS.RATEIO, ABAS.CONSULTA,
     ABAS.LANCAMENTOS, ABAS.ODOMETRO, ABAS.CARGA_BOMBA, ABAS.VEICULOS, ABAS.CENTROS,
     ABAS.RATEIO_MENSAL, ABAS.ORCAMENTO, ABAS.DEPRECIACAO_MENSAL, ABAS.PALETES_MENSAL,
-    ABAS.PLANO_MANUTENCAO, ABAS.MANUTENCOES_REALIZADAS,
+    ABAS.PLANO_MANUTENCAO, ABAS.MANUTENCOES_REALIZADAS, ABAS.CTE_TERCEIROS,
     ABAS.FORNECEDORES,
     ABAS.HISTORICO, ABAS.PARAMETROS, ABAS.CONFERENCIA, ABAS.USUARIOS, ABAS.LOG];
   ordem.forEach(function (nome, i) {
@@ -6546,6 +6561,7 @@ function organizarAbas_() {
   cores[ABAS.ORCAMENTO] = CORES.GRAFITE;
   cores[ABAS.DEPRECIACAO_MENSAL] = CORES.GRAFITE;
   cores[ABAS.PALETES_MENSAL] = CORES.GRAFITE;
+  cores[ABAS.CTE_TERCEIROS] = CORES.GRAFITE;
   cores[ABAS.PLANO_MANUTENCAO] = CORES.GRAFITE;
   cores[ABAS.MANUTENCOES_REALIZADAS] = CORES.GRAFITE;
   cores[ABAS.FORNECEDORES] = CORES.GRAFITE;
@@ -7706,7 +7722,7 @@ function webExcluirUsuario(token, email, confirmacao) {
 
 /** Telas que o app aceita como ponto de entrada (?p=...). */
 const TELAS_WEB = ['inicio', 'lancar', 'lancamentos', 'bomba', 'consulta', 'relatorios', 'resumo', 'rateio',
-  'orcamento', 'veiculos', 'fornecedores', 'centros', 'pendencias', 'depreciacao', 'paletes', 'pedagio',
+  'orcamento', 'veiculos', 'fornecedores', 'centros', 'pendencias', 'depreciacao', 'paletes', 'cte', 'pedagio',
   'ipva', 'fechamento', 'arquivo',
   'saude', 'config', 'usuarios', 'log', 'preventiva', 'arquivo'];
 
@@ -8441,6 +8457,25 @@ const CATALOGO_RELATORIOS = {
     ],
   },
 
+  'Frota própria x terceiro': {
+    descricao: 'Lado a lado, por loja: o R$ por palete da frota própria e o dos CTe de ' +
+      'terceiro importados. As duas fontes são separadas de propósito — o frete de terceiro ' +
+      'não entra no Resumo nem no documento da contabilidade.',
+    somenteApp: true,
+    fonte: 'resumo',
+    filtros: ['centro', 'categoria', 'veiculoResumo'],
+    colunas: [
+      ['Centro de Custo', '@', 180],
+      ['Paletes próprios', '#,##0', 115],
+      ['R$/palete próprio', 'R$ #,##0.000', 135],
+      ['CTe', '#,##0', 70],
+      ['Paletes terceiro', '#,##0', 120],
+      ['Frete terceiro', 'R$ #,##0.00', 130],
+      ['R$/palete terceiro', 'R$ #,##0.000', 140],
+      ['Diferença', 'R$ #,##0.000', 110],
+    ],
+  },
+
   'Manutenção por loja': {
     descricao: 'Oficina e pneus de cada veículo, agrupados pela loja a que ele pertence. ' +
       'Mostra qual veículo puxa a manutenção de cada loja.',
@@ -9027,7 +9062,7 @@ function dadosCentrosExecucao_() {
  * A marca mora no CENTRO, nao no veiculo: veiculo muda de loja e a regra
  * acompanha sozinha, sem ninguem lembrar de remarcar 167 cadastros.
  */
-const COL_CENTRO = { NOME: 1, PERCENTUAL: 2, RECEBE: 3, COMBUSTIVEL: 4 };
+const COL_CENTRO = { NOME: 1, PERCENTUAL: 2, RECEBE: 3, COMBUSTIVEL: 4, CNPJ: 5 };
 const TOTAL_COL_CENTRO = totalColunas_(COL_CENTRO);
 
 /** Celula vazia = SIM. Campo novo nao pode mudar o que ja funcionava. */
@@ -9550,7 +9585,7 @@ function onEdit(e) {
     const nomeAba = sheet.getName();
     if ([ABAS.PARAMETROS, ABAS.VEICULOS, ABAS.CENTROS, ABAS.LANCAMENTOS, ABAS.ODOMETRO, ABAS.USUARIOS,
          ABAS.RATEIO_MENSAL, ABAS.ORCAMENTO,
-         ABAS.DEPRECIACAO_MENSAL, ABAS.PALETES_MENSAL,
+         ABAS.DEPRECIACAO_MENSAL, ABAS.PALETES_MENSAL, ABAS.CTE_TERCEIROS,
          ABAS.PLANO_MANUTENCAO, ABAS.MANUTENCOES_REALIZADAS].indexOf(nomeAba) !== -1) {
       invalidarCacheInicio_();
       invalidarCacheSaude_();
@@ -12137,6 +12172,7 @@ function relatorioPorTipo_(tipo, centro, categoria, placa, termo, periodo) {
     case 'Manutenção por veículo': return relatorioManutencaoPorVeiculo_(centro, categoria, placa);
     case 'Depreciação por loja': return relatorioDepreciacaoPorLoja_(centro, categoria, placa);
     case 'Custo por palete': return relatorioCustoPorPalete_(centro, categoria, placa);
+    case 'Frota própria x terceiro': return relatorioFreteTerceiros_(centro, categoria, placa);
     case 'Manutenção por loja': return relatorioManutencaoPorLoja_(centro, categoria, placa);
     case 'Manutenção — oficina e pneus': return relatorioManutencao_(centro, categoria, placa);
     case 'Detalhamento de oficina por veículo': return relatorioDetalhamentoOficina_(centro, categoria, placa, periodo);
@@ -12499,6 +12535,95 @@ function relatorioDespesasPorVeiculo_(centro, categoria, placa) {
  * Ordem NUMERICA de loja, nao por valor: e assim que se procura uma loja
  * numa lista. Ver compararCentroNatural_.
  */
+/**
+ * Frota propria x terceiro, loja a loja. E a pergunta que motivou tudo isto.
+ *
+ * De um lado o custo da frota PROPRIA da loja (o que o Resumo apura) dividido
+ * pelos paletes que ela levou. Do outro, o que os CTe de terceiro cobraram
+ * dividido pelos paletes que o terceiro levou.
+ *
+ * Os dois numeros vem de fontes diferentes de proposito: o proprio e custo
+ * apurado, o terceiro e nota fiscal. Somar os dois num numero so esconderia
+ * justamente a comparacao — e e por isso que o CTe nunca entra no Resumo.
+ *
+ * Loja sem palete de terceiro fica com R$/palete de terceiro VAZIO, nao zero:
+ * zero diria "o terceiro leva de graca".
+ */
+function relatorioFreteTerceiros_(centro, categoria, placa) {
+  const mes = normalizarMesReferencia_(param_('MES_REFERENCIA'));
+  const paletes = paletesDaCompetencia_(mes);
+  const porLoja = {};
+  function grupo(nome) {
+    return porLoja['#' + nome] || (porLoja['#' + nome] =
+      { centro: nome, paletesProprios: 0, paletesTerceiros: 0, custoProprio: 0,
+        ctes: 0, valorTerceiros: 0 });
+  }
+  paletes.itens.forEach(function (i) {
+    const g = grupo(i.centro);
+    g.paletesProprios += i.proprios;
+    g.paletesTerceiros += i.terceiros;
+  });
+  filtrarResumo_(centro, categoria, placa).forEach(function (l) {
+    const nome = String(l[R_.CENTRO] || '').trim() || '(sem centro)';
+    grupo(nome).custoProprio += Number(l[R_.TOTAL]) || 0;
+  });
+  // So os CTe da competencia aberta, e so os que tem loja. O sem loja aparece
+  // numa linha propria: esconde-lo faria o total do relatorio divergir do
+  // total da aba sem explicacao nenhuma.
+  let semLoja = 0, valorSemLoja = 0;
+  lerCtes_().forEach(function (l) {
+    let comp = '';
+    try { comp = normalizarMesReferencia_(l[COL_CTE.COMPETENCIA - 1]); } catch (e) { return; }
+    if (comp !== mes) return;
+    const nome = normalizarCentroCusto_(String(l[COL_CTE.CENTRO - 1] || '').trim());
+    const valor = Number(l[COL_CTE.VALOR - 1]) || 0;
+    if (!nome) { semLoja++; valorSemLoja += valor; return; }
+    const g = grupo(nome);
+    g.ctes++;
+    g.valorTerceiros += valor;
+  });
+
+  const grupos = Object.keys(porLoja).map(function (k) { return porLoja[k]; })
+    .sort(function (a, b) { return compararCentroNatural_(a.centro, b.centro); });
+  const soma = function (campo) {
+    return grupos.reduce(function (t, g) { return t + g[campo]; }, 0);
+  };
+  const totalProprios = soma('paletesProprios'), totalTerceiros = soma('paletesTerceiros');
+  const totalCusto = soma('custoProprio'), totalValor = soma('valorTerceiros');
+
+  const linhas = grupos.map(function (g) {
+    const rsProprio = g.paletesProprios > 0 ? g.custoProprio / g.paletesProprios : null;
+    const rsTerceiro = g.paletesTerceiros > 0 && g.valorTerceiros > 0
+      ? g.valorTerceiros / g.paletesTerceiros : null;
+    return [g.centro, g.paletesProprios || null, rsProprio,
+      g.ctes || null, g.paletesTerceiros || null, g.valorTerceiros || null, rsTerceiro,
+      // A diferenca so existe quando os DOIS lados existem. Mostrar "-100%"
+      // para quem so tem um dos dois seria convidar a uma decisao sem base.
+      (rsProprio !== null && rsTerceiro !== null) ? rsTerceiro - rsProprio : null];
+  });
+  if (semLoja) {
+    linhas.push(['⚠ CTe sem loja identificada', null, null, semLoja, null, valorSemLoja, null, null]);
+  }
+
+  return {
+    titulo: 'Frota própria x terceiro — ' + mes,
+    subtitulo: (totalProprios || totalTerceiros)
+      ? numBR_(totalProprios, 0) + ' palete(s) com frota própria e ' + numBR_(totalTerceiros, 0) +
+        ' com terceiro. O custo próprio vem do Resumo; o do terceiro, dos CTe importados — ' +
+        'as duas fontes ficam separadas de propósito.'
+      : 'Sem paletes informados em ' + mes + '. Informe a quantidade por loja na tela de Paletes.',
+    colunas: [col_('Centro de Custo'), col_('Paletes próprios', 'numero'),
+      col_('R$/palete próprio', 'moeda3'), col_('CTe', 'numero'),
+      col_('Paletes terceiro', 'numero'), col_('Frete terceiro', 'moeda'),
+      col_('R$/palete terceiro', 'moeda3'), col_('Diferença', 'moeda3')],
+    linhas: linhas,
+    totais: [null, totalProprios || null,
+      totalProprios > 0 ? totalCusto / totalProprios : null,
+      soma('ctes') + semLoja || null, totalTerceiros || null, totalValor + valorSemLoja || null,
+      totalTerceiros > 0 ? totalValor / totalTerceiros : null, null],
+  };
+}
+
 /**
  * Paletes e custo da frota propria por loja, com o R$/palete.
  *
@@ -15454,6 +15579,387 @@ function webPaletesAplicarNoRateio(token, mesRef) {
     dados: webPaletes(token, alvo) };
 }
 
+// ==========================================================================
+// CTe de terceiros (V5.1) — ler, auditar e comparar com a frota propria
+// ==========================================================================
+
+/**
+ * Por que o CTe fica FORA do Resumo.
+ *
+ * Decisao do usuario, e e a certa: frete de terceiro e nota de OUTRA empresa.
+ * Misturado ao Resumo, o R$/km e o custo por veiculo passariam a somar
+ * quilometro que a frota propria nao rodou, e o documento que vai para a
+ * contabilidade mudaria de valor por causa de uma nota que nao e nossa.
+ *
+ * O CTe vive em aba propria e aparece em relatorio proprio. O que se quer dele
+ * e a COMPARACAO: quanto custou o palete da Loja 08 com a Vieira, contra quanto
+ * custa o palete dela com caminhao nosso. Para isso nao e preciso misturar.
+ *
+ * A regra estatica em conferir_cte_terceiros.js proibe o CTe de encostar em
+ * dadosFechamento_, no Resumo e no snapshot de integridade.
+ */
+const COL_CTE = {
+  CHAVE: 1, NUMERO: 2, SERIE: 3, EMISSAO: 4, COMPETENCIA: 5,
+  EMITENTE: 6, CNPJ_EMITENTE: 7, DESTINATARIO: 8, CNPJ_DESTINATARIO: 9,
+  MUNICIPIO: 10, UF: 11, VALOR: 12, SITUACAO: 13, CENTRO: 14,
+  VOLUMES: 15, ARQUIVO: 16, IMPORTADO: 17,
+};
+const TOTAL_COL_CTE = totalColunas_(COL_CTE);
+
+/** Pasta do Drive de onde os XML sao lidos. */
+const PASTA_CTE_ = 'CTe Terceiros';
+/** Teto por rodada: o Apps Script corta em 6 minutos, e ler XML nao e barato. */
+const LIMITE_XML_POR_RODADA_ = 300;
+/** cStat 100 = autorizado. 101/135 = cancelado; 110/301/302 = denegado. */
+const CSTAT_AUTORIZADO_ = '100';
+
+let CTE_EXEC_CACHE_ = null;
+
+function invalidarCacheCte_() { CTE_EXEC_CACHE_ = null; }
+
+function lerCtes_() {
+  if (CTE_EXEC_CACHE_) return CTE_EXEC_CACHE_;
+  const sheet = ss_().getSheetByName(ABAS.CTE_TERCEIROS);
+  CTE_EXEC_CACHE_ = (sheet && sheet.getLastRow() >= 2)
+    ? sheet.getRange(2, 1, sheet.getLastRow() - 1, TOTAL_COL_CTE).getValues()
+      .filter(function (l) { return String(l[COL_CTE.CHAVE - 1] || '').trim(); })
+    : [];
+  return CTE_EXEC_CACHE_;
+}
+
+/**
+ * Desce no XML pelo nome LOCAL, ignorando namespace.
+ *
+ * O CTe declara xmlns="http://www.portalfiscal.inf.br/cte", e getChild(nome)
+ * sem o Namespace devolve null — silenciosamente. Um leitor que esqueca disso
+ * nao quebra: ele le TUDO como vazio, e o arquivo inteiro vira "sem valor".
+ * Comparar pelo nome local evita a classe inteira de erro, e ainda aguenta
+ * arquivo salvo sem o namespace.
+ */
+function xmlFilho_(elemento, nome) {
+  if (!elemento) return null;
+  const filhos = elemento.getChildren();
+  for (let i = 0; i < filhos.length; i++) {
+    if (filhos[i].getName() === nome) return filhos[i];
+  }
+  return null;
+}
+
+/** Desce por um caminho: xmlEm_(raiz, 'infCte', 'ide', 'nCT'). */
+function xmlEm_(elemento) {
+  let atual = elemento;
+  for (let i = 1; i < arguments.length && atual; i++) {
+    atual = xmlFilho_(atual, arguments[i]);
+  }
+  return atual;
+}
+
+function xmlTexto_(elemento) {
+  const alvo = xmlEm_.apply(null, arguments);
+  return alvo ? String(alvo.getText() || '').trim() : '';
+}
+
+/** Procura em QUALQUER profundidade — para o que muda de lugar entre versoes. */
+function xmlProcurar_(elemento, nome) {
+  if (!elemento) return null;
+  if (elemento.getName() === nome) return elemento;
+  const filhos = elemento.getChildren();
+  for (let i = 0; i < filhos.length; i++) {
+    const achado = xmlProcurar_(filhos[i], nome);
+    if (achado) return achado;
+  }
+  return null;
+}
+
+/** So digito. CNPJ com e sem mascara tem de casar. */
+function soDigitos_(valor) {
+  return String(valor == null ? '' : valor).replace(/\D/g, '');
+}
+
+/**
+ * Le um XML de CTe. Devolve { ok, ... } ou { ok: false, motivo }.
+ *
+ * Nao lanca: um arquivo estranho no meio de 300 nao pode derrubar a
+ * importacao inteira. Ele volta com o motivo e aparece na lista de recusados.
+ */
+function lerXmlCte_(texto, nomeArquivo) {
+  let raiz;
+  try { raiz = XmlService.parse(String(texto || '')).getRootElement(); }
+  catch (e) { return { ok: false, motivo: 'não é um XML válido: ' + e.message, arquivo: nomeArquivo }; }
+
+  const infCte = xmlProcurar_(raiz, 'infCte');
+  if (!infCte) return { ok: false, motivo: 'não é um CTe (não tem infCte)', arquivo: nomeArquivo };
+
+  const ide = xmlFilho_(infCte, 'ide');
+  const modelo = xmlTexto_(ide, 'mod');
+  if (modelo && modelo !== '57') {
+    return { ok: false, motivo: 'modelo ' + modelo + ' não é CTe (57)', arquivo: nomeArquivo };
+  }
+
+  // A chave vem do protocolo quando ha; senao do Id do infCte ("CTe" + 44).
+  const prot = xmlProcurar_(raiz, 'infProt');
+  let chave = prot ? xmlTexto_(prot, 'chCTe') : '';
+  if (!chave) chave = soDigitos_(infCte.getAttribute('Id') ? infCte.getAttribute('Id').getValue() : '');
+  chave = soDigitos_(chave);
+  if (chave.length !== 44) {
+    return { ok: false, motivo: 'chave de acesso ausente ou inválida', arquivo: nomeArquivo };
+  }
+
+  const cStat = prot ? xmlTexto_(prot, 'cStat') : '';
+  const emit = xmlFilho_(infCte, 'emit');
+  const dest = xmlFilho_(infCte, 'dest');
+  const enderDest = dest ? xmlFilho_(dest, 'enderDest') : null;
+
+  // O valor da PRESTACAO, nao o da carga: vCarga e quanto vale a mercadoria.
+  const valor = valorImportadoParaNumero_(xmlTexto_(infCte, 'vPrest', 'vTPrest'));
+
+  // Quantidades declaradas da carga. cUnid 03 = UNIDADE, que e onde o palete
+  // costuma aparecer; serve de confronto com a contagem do romaneio.
+  let volumes = 0;
+  const infCarga = xmlProcurar_(infCte, 'infCarga');
+  if (infCarga) {
+    infCarga.getChildren().forEach(function (q) {
+      if (q.getName() !== 'infQ') return;
+      if (xmlTexto_(q, 'cUnid') !== '03') return;
+      volumes += Number(valorImportadoParaNumero_(xmlTexto_(q, 'qCarga'))) || 0;
+    });
+  }
+
+  const emissaoTexto = xmlTexto_(ide, 'dhEmi') || xmlTexto_(ide, 'dEmi');
+  const emissao = parseDataIsoEstrita_(String(emissaoTexto).slice(0, 10));
+
+  return {
+    ok: true,
+    chave: chave,
+    numero: xmlTexto_(ide, 'nCT'),
+    serie: xmlTexto_(ide, 'serie'),
+    emissao: emissao,
+    emitente: xmlTexto_(emit, 'xNome'),
+    cnpjEmitente: soDigitos_(xmlTexto_(emit, 'CNPJ')),
+    destinatario: xmlTexto_(dest, 'xNome'),
+    cnpjDestinatario: soDigitos_(xmlTexto_(dest, 'CNPJ') || xmlTexto_(dest, 'CPF')),
+    municipio: xmlTexto_(enderDest, 'xMun') || xmlTexto_(ide, 'xMunFim'),
+    uf: xmlTexto_(enderDest, 'UF') || xmlTexto_(ide, 'UFFim'),
+    valor: valor === null ? 0 : valor,
+    cStat: cStat,
+    autorizado: !cStat || cStat === CSTAT_AUTORIZADO_,
+    volumes: volumes,
+    arquivo: nomeArquivo || '',
+  };
+}
+
+/** CNPJ de cada loja, do cadastro. A chave que liga o CTe ao centro de custo. */
+function centroPorCnpj_() {
+  const mapa = {};
+  dadosCentrosExecucao_().forEach(function (c) {
+    const cnpj = soDigitos_(c[COL_CENTRO.CNPJ - 1]);
+    const nome = normalizarCentroCusto_(String(c[COL_CENTRO.NOME - 1] || '').trim());
+    if (cnpj && nome) mapa[cnpj] = nome;
+  });
+  return mapa;
+}
+
+/**
+ * De qual loja e este CTe.
+ *
+ * So por CNPJ do destinatario. Casar por nome ou por municipio seria pior que
+ * nao casar: duas lojas dividem cidade (Ararangua tem a 02 e a 03; Sao Jose
+ * tem a 07 e a 12), e por nome a razao social raramente bate com o apelido do
+ * centro de custo. CTe sem par volta em branco e aparece na lista — adivinhar
+ * poria o frete de uma loja na conta de outra, e ninguem acharia depois.
+ */
+function centroDoCte_(cte, mapa) {
+  return mapa[soDigitos_(cte.cnpjDestinatario)] || '';
+}
+
+/** A pasta do Drive onde os XML de CTe sao colocados. Criada ao lado da planilha. */
+function pastaCte_() {
+  const props = PropertiesService.getScriptProperties();
+  const id = props.getProperty('PASTA_CTE_ID');
+  if (id) { try { return DriveApp.getFolderById(id); } catch (e) {} }
+  const arquivo = DriveApp.getFileById(ss_().getId());
+  let pai = null;
+  try { const pais = arquivo.getParents(); if (pais.hasNext()) pai = pais.next(); } catch (e) {}
+  let pasta = null;
+  try {
+    const existentes = pai ? pai.getFoldersByName(PASTA_CTE_) : DriveApp.getFoldersByName(PASTA_CTE_);
+    if (existentes.hasNext()) pasta = existentes.next();
+  } catch (e) {}
+  if (!pasta) pasta = pai ? pai.createFolder(PASTA_CTE_) : DriveApp.createFolder(PASTA_CTE_);
+  props.setProperty('PASTA_CTE_ID', pasta.getId());
+  return pasta;
+}
+
+/**
+ * Le a pasta e devolve o que ela tem. NAO grava.
+ *
+ * Separado da gravacao de proposito, como a importacao de depreciacao e a de
+ * paletes: num lote de 300 arquivos que o usuario nao abriu um a um, conferir
+ * o total ANTES e a unica chance de pegar a pasta errada, o mes errado ou a
+ * transportadora errada.
+ */
+function lerPastaCte_() {
+  const pasta = pastaCte_();
+  const jaTem = {};
+  lerCtes_().forEach(function (l) { jaTem[String(l[COL_CTE.CHAVE - 1] || '').trim()] = true; });
+  const mapa = centroPorCnpj_();
+
+  const novos = [], repetidos = [], recusados = [], cancelados = [], semLoja = [];
+  let lidos = 0, truncada = false;
+  const arquivos = pasta.getFiles();
+  while (arquivos.hasNext()) {
+    if (lidos >= LIMITE_XML_POR_RODADA_) { truncada = true; break; }
+    const f = arquivos.next();
+    const nome = f.getName();
+    if (!/\.xml$/i.test(nome)) continue;
+    lidos++;
+    let texto = '';
+    try { texto = f.getBlob().getDataAsString('UTF-8'); }
+    catch (e) { recusados.push({ arquivo: nome, motivo: 'não deu para ler: ' + e.message }); continue; }
+    const cte = lerXmlCte_(texto, nome);
+    if (!cte.ok) { recusados.push({ arquivo: nome, motivo: cte.motivo }); continue; }
+    // Cancelado e denegado NAO entram: a conta e o que foi efetivamente
+    // prestado. Entrar e depois "descontar" deixaria o total certo e a lista
+    // errada, que e a pior combinacao para auditar.
+    if (!cte.autorizado) { cancelados.push({ arquivo: nome, chave: cte.chave, cStat: cte.cStat }); continue; }
+    // A CHAVE e unica por documento fiscal: e ela que impede o mesmo CTe de
+    // entrar duas vezes quando a pasta recebe o lote de novo.
+    if (jaTem[cte.chave]) { repetidos.push(cte.chave); continue; }
+    jaTem[cte.chave] = true;
+    cte.centro = centroDoCte_(cte, mapa);
+    if (!cte.centro) semLoja.push({ cnpj: cte.cnpjDestinatario, nome: cte.destinatario, chave: cte.chave });
+    novos.push(cte);
+  }
+
+  const porEmitente = {};
+  novos.forEach(function (c) {
+    const k = c.emitente || '(sem nome)';
+    porEmitente[k] = (porEmitente[k] || 0) + c.valor;
+  });
+  return {
+    pasta: pasta.getName(),
+    urlPasta: pasta.getUrl(),
+    lidos: lidos,
+    truncada: truncada,
+    novos: novos,
+    repetidos: repetidos,
+    recusados: recusados,
+    cancelados: cancelados,
+    semLoja: semLoja,
+    total: Math.round(novos.reduce(function (t, c) { return t + c.valor; }, 0) * 100) / 100,
+    porEmitente: Object.keys(porEmitente).sort().map(function (k) {
+      return { emitente: k, valor: Math.round(porEmitente[k] * 100) / 100 };
+    }),
+  };
+}
+
+/** Acrescenta os CTe lidos na aba. Nunca reescreve o que ja estava la. */
+function gravarCtes_(novos) {
+  exigirExecucaoMutacao_();
+  if (!novos.length) return 0;
+  const sheet = aba_(ABAS.CTE_TERCEIROS, true);
+  garantirColunas_(sheet, TOTAL_COL_CTE);
+  garantirCabecalhoAba_(sheet, ABAS.CTE_TERCEIROS);
+  const agora = new Date();
+  const quem = emailContextoAtual_() || 'sistema';
+  const linhas = novos.map(function (c) {
+    const l = new Array(TOTAL_COL_CTE).fill('');
+    l[COL_CTE.CHAVE - 1] = c.chave;
+    l[COL_CTE.NUMERO - 1] = c.numero;
+    l[COL_CTE.SERIE - 1] = c.serie;
+    l[COL_CTE.EMISSAO - 1] = c.emissao || '';
+    // A competencia sai da DATA DE EMISSAO pela mesma regra do resto do
+    // sistema. Deixar o usuario escolher o mes abriria a porta para o frete de
+    // novembro entrar em dezembro so porque o XML chegou atrasado.
+    l[COL_CTE.COMPETENCIA - 1] = c.emissao ? mesCompetenciaDaData_(c.emissao) : '';
+    l[COL_CTE.EMITENTE - 1] = c.emitente;
+    l[COL_CTE.CNPJ_EMITENTE - 1] = c.cnpjEmitente;
+    l[COL_CTE.DESTINATARIO - 1] = c.destinatario;
+    l[COL_CTE.CNPJ_DESTINATARIO - 1] = c.cnpjDestinatario;
+    l[COL_CTE.MUNICIPIO - 1] = c.municipio;
+    l[COL_CTE.UF - 1] = c.uf;
+    l[COL_CTE.VALOR - 1] = c.valor;
+    l[COL_CTE.SITUACAO - 1] = c.cStat || 'sem protocolo';
+    l[COL_CTE.CENTRO - 1] = c.centro || '';
+    l[COL_CTE.VOLUMES - 1] = c.volumes || '';
+    l[COL_CTE.ARQUIVO - 1] = c.arquivo;
+    l[COL_CTE.IMPORTADO - 1] = agora;
+    return l;
+  });
+  const primeira = Math.max(sheet.getLastRow() + 1, 2);
+  garantirLinhas_(sheet, primeira + linhas.length + 50);
+  sheet.getRange(primeira, 1, linhas.length, TOTAL_COL_CTE).setValues(linhas);
+  sheet.getRange(primeira, COL_CTE.VALOR, linhas.length, 1).setNumberFormat('R$ #,##0.00');
+  sheet.getRange(primeira, COL_CTE.EMISSAO, linhas.length, 1).setNumberFormat('dd/mm/yyyy');
+  sheet.getRange(primeira, COL_CTE.IMPORTADO, linhas.length, 1).setNumberFormat('dd/mm/yyyy HH:mm');
+  // Chave e CNPJ sao TEXTO: 44 e 14 digitos viram notacao cientifica num
+  // formato numerico, e a chave deixa de casar com ela mesma na proxima leitura.
+  [COL_CTE.CHAVE, COL_CTE.CNPJ_EMITENTE, COL_CTE.CNPJ_DESTINATARIO, COL_CTE.COMPETENCIA]
+    .forEach(function (c) { sheet.getRange(primeira, c, linhas.length, 1).setNumberFormat('@'); });
+  invalidarCacheCte_();
+  return linhas.length;
+}
+
+function webCteAnalisar(token) {
+  autorizarContextoWeb_(token, 'ADMIN');
+  const r = lerPastaCte_();
+  return {
+    ok: true,
+    pasta: r.pasta,
+    urlPasta: r.urlPasta,
+    lidos: r.lidos,
+    truncada: r.truncada,
+    limite: LIMITE_XML_POR_RODADA_,
+    novos: r.novos.length,
+    total: r.total,
+    repetidos: r.repetidos.length,
+    cancelados: r.cancelados.length,
+    recusados: r.recusados.slice(0, 20),
+    totalRecusados: r.recusados.length,
+    semLoja: r.semLoja.slice(0, 20),
+    totalSemLoja: r.semLoja.length,
+    porEmitente: r.porEmitente,
+    amostra: r.novos.slice(0, 8).map(function (c) {
+      return { numero: c.numero, emitente: c.emitente, destinatario: c.destinatario,
+        centro: c.centro, valor: c.valor };
+    }),
+  };
+}
+
+function webCteImportar(token) {
+  autorizarContextoWeb_(token, 'ADMIN');
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(30000)) {
+    return { ok: false, mensagem: 'Outra operação está em andamento. Tente em alguns segundos.' };
+  }
+  try {
+    const r = lerPastaCte_();
+    if (!r.novos.length) {
+      return { ok: false,
+        mensagem: 'Nenhum CTe novo na pasta "' + r.pasta + '". ' +
+          (r.repetidos.length ? r.repetidos.length + ' já tinham sido importados. ' : '') +
+          (r.recusados.length ? r.recusados.length + ' arquivo(s) não puderam ser lidos.' : '') };
+    }
+    const gravados = gravarCtes_(r.novos);
+    invalidarCacheInicio_();
+    registrarLog_('Importar CTe', gravados + ' conhecimento(s) • R$ ' + numBR_(r.total, 2) +
+      (r.semLoja.length ? ' • ' + r.semLoja.length + ' sem loja' : '') +
+      (r.cancelados.length ? ' • ' + r.cancelados.length + ' cancelado(s) ignorado(s)' : ''));
+    return {
+      ok: true,
+      gravados: gravados,
+      mensagem: gravados + ' CTe importado(s) • R$ ' + numBR_(r.total, 2) + '.' +
+        (r.repetidos.length ? ' ' + r.repetidos.length + ' já estavam na base e foram ignorados.' : '') +
+        (r.cancelados.length ? ' ' + r.cancelados.length + ' cancelado(s)/denegado(s) não entraram.' : '') +
+        (r.semLoja.length ? ' ATENÇÃO: ' + r.semLoja.length + ' sem loja identificada — preencha o ' +
+          'CNPJ da loja no cadastro de Centros e importe de novo para ligá-los.' : '') +
+        (r.truncada ? ' A pasta tem mais de ' + LIMITE_XML_POR_RODADA_ + ' arquivos; rode de novo ' +
+          'para continuar de onde parou.' : ''),
+      dados: webCteAnalisar(token),
+    };
+  } finally { lock.releaseLock(); }
+}
+
 /**
  * Grava (substituindo) o bloco de percentuais de uma competencia.
  *
@@ -15905,8 +16411,15 @@ function criarCentro_(nomeBruto) {
   const sheet = aba_(ABAS.CENTROS);
   const linha = Math.max(sheet.getLastRow() + 1, 2);
   garantirLinhas_(sheet, linha);
-  sheet.getRange(linha, 1, 1, TOTAL_COL_CENTRO).setValues([[v.nome, 0, 'SIM',
-    centroSemCombustivelPorPadrao_(v.nome) ? 'NAO' : 'SIM']]);
+  // A linha e montada POR INDICE de coluna, nao por literal posicional: uma
+  // coluna nova no fim quebrava o literal em silencio no Sheets e com erro
+  // aqui. Assim, acrescentar coluna nao exige lembrar deste ponto.
+  const nova = new Array(TOTAL_COL_CENTRO).fill('');
+  nova[COL_CENTRO.NOME - 1] = v.nome;
+  nova[COL_CENTRO.PERCENTUAL - 1] = 0;
+  nova[COL_CENTRO.RECEBE - 1] = 'SIM';
+  nova[COL_CENTRO.COMBUSTIVEL - 1] = centroSemCombustivelPorPadrao_(v.nome) ? 'NAO' : 'SIM';
+  sheet.getRange(linha, 1, 1, TOTAL_COL_CENTRO).setValues([nova]);
   sheet.getRange(linha, 2).setNumberFormat('0.000%');
   CENTROS_EXEC_CACHE_ = null;
   invalidarCacheInicio_();
@@ -19052,6 +19565,7 @@ function invalidarCachesDaAba_(aba) {
   if (aba === ABAS.VEICULOS) VEICULOS_EXEC_CACHE_ = null;
   if (aba === ABAS.DEPRECIACAO_MENSAL) { invalidarCacheDepreciacaoMensal_(); DEP_MENSAL_INDICE_EXEC_ = null; }
   if (aba === ABAS.PALETES_MENSAL) invalidarCachePaletesMensal_();
+  if (aba === ABAS.CTE_TERCEIROS) invalidarCacheCte_();
   if (aba === ABAS.CENTROS) CENTROS_EXEC_CACHE_ = null;
   invalidarCacheInicio_();
   invalidarCacheSaude_();
@@ -20903,6 +21417,7 @@ function restaurarDadosDeBackupSemLock_(backupId) {
     // V4.18: backup anterior a esta versão não a tem.
     [ABAS.DEPRECIACAO_MENSAL, TOTAL_COL_DM],
     [ABAS.PALETES_MENSAL, TOTAL_COL_PM],
+    [ABAS.CTE_TERCEIROS, TOTAL_COL_CTE],
     [ABAS.PLANO_MANUTENCAO, CAB_PLANO_MANUT_.length],
     [ABAS.MANUTENCOES_REALIZADAS, CAB_MANUT_FEITAS_.length],
   ].filter(function (esp) { return !!origem.getSheetByName(esp[0]); });
@@ -21629,6 +22144,10 @@ function zerarSistema_(escopo, confirmacao, opcoes) {
     // completo, junto com o cadastro — redigita-lo a cada limpeza seria perder
     // trabalho que nao tem nada a ver com o mes.
     limparLinhas(ABAS.MANUTENCOES_REALIZADAS, [[1, CAB_MANUT_FEITAS_.length]]);
+    // CTe e MOVIMENTO: e nota de um frete que aconteceu num mes. Mantido, a
+    // base zerada voltaria comparando frota propria de nada com terceiro de
+    // antes.
+    limparLinhas(ABAS.CTE_TERCEIROS, [[1, TOTAL_COL_CTE]]);
     limparLinhas(ABAS.EXCLUIDOS, [[1, 3 + TOTAL_COL_LANC]]);
     if (zerarValores) {
       const veic = planilha.getSheetByName(ABAS.VEICULOS);
