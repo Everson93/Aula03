@@ -410,7 +410,7 @@ const fonte = fs.readFileSync(arquivo, 'utf8');
   ok('nenhum toFixed no caminho de gravação', trecho.indexOf('toFixed') === -1,
     'ponto decimal em pt-BR se lê como milhar: 1234.50 vira "mil duzentos e trinta e quatro mil"');
   ok('a tela tem o botão de conferir onde gravou',
-    fs.readFileSync('App.html', 'utf8').indexOf('webDiagnosticoGravacao') !== -1,
+    require('./app_efetivo')().indexOf('webDiagnosticoGravacao') !== -1,
     'o diagnóstico que só existe no menu da planilha não serve a quem opera pelo app');
   ok('e o endpoint existe no servidor', /function webDiagnosticoGravacao\(/.test(fonte),
     'callback sem função é erro só no clique');

@@ -210,7 +210,7 @@ ok('e na mesma ordem',
   r.colunas.map(function (x) { return x.titulo; }).join('|'),
   'catálogo fora de ordem = planilha exportada com cabeçalho trocado');
 
-const app = fs.readFileSync('App.html', 'utf8');
+const app = require('./app_efetivo')();
 ok('a tela desenha o consolidado que o servidor manda',
   /blocos\.push\(dados\.consolidado\)/.test(app) &&
   /return tabela\(b\);/.test(app) && app.indexOf('porVeiculo') === -1,

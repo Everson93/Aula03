@@ -205,7 +205,7 @@ ok('quem já renomeou à mão não é atropelado',
   ctx.__params.GRUPOS_FROTA === 'Frota do Seu João: Truck Normal');
 
 console.log('\n6. A tela: um campo só, com os grupos em cima');
-const app = fs.readFileSync('App.html', 'utf8');
+const app = require('./app_efetivo')();
 const fonte = fs.readFileSync('Codigo.gs', 'utf8');
 ok('o servidor manda a lista de grupos junto dos filtros',
   (fonte.match(/grupos: gruposFrota_\(\)\.ordem/g) || []).length === 2,

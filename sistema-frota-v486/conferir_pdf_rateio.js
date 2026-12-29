@@ -317,7 +317,7 @@ ok('a exportação por foto da aba continua existindo, para as outras abas',
 ok('o PDF usa numBR_, nunca toFixed',
   !/function brlPdf_[\s\S]{0,200}toFixed/.test(fonte),
   'ponto decimal se lê como milhar em pt-BR');
-const app = fs.readFileSync('App.html', 'utf8');
+const app = require('./app_efetivo')();
 ok('a tela chama webRateioPdf', app.indexOf('.webRateioPdf(TOKEN') !== -1);
 ok('e manda a competência que está na tela', /webRateioPdf\(TOKEN, mes\)/.test(app));
 ok('com vigia de tempo, como os outros botões longos', /comVigia\(botao, 'Gerando…'/.test(app));
@@ -680,7 +680,7 @@ ok('o estilo é um só para os dois documentos',
   (fonteF.match(/estiloPdf_\(\)/g) || []).length >= 3);
 ok('o PDF do rateio sozinho continua existindo',
   /function htmlRateioPdf_\(mesRef\)/.test(fonteF), 'uso interno, por competência qualquer');
-const appF = fs.readFileSync('App.html', 'utf8');
+const appF = require('./app_efetivo')();
 ok('os dois botões estão no fechamento',
   /gerarFechamentoArquivo\(this, \\?'xlsx\\?'\)/.test(appF) &&
   /gerarFechamentoArquivo\(this, \\?'pdf\\?'\)/.test(appF));

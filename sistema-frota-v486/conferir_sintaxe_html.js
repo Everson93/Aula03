@@ -50,8 +50,15 @@ ARQUIVOS.forEach(function (arq) {
   console.log('\n' + arq);
   if (!fs.existsSync(arq)) { ok('existe', false, 'arquivo não encontrado'); return; }
   const html = fs.readFileSync(arq, 'utf8');
-  const blocos = scriptsDe(html);
-  ok('tem bloco de script', blocos.length > 0, 'nenhum <script> com código');
+  // As partes do App (App_js_*, app_js_*) são JavaScript puro: o include() as
+  // cola dentro do <script> da casca. Exigir <script> nelas reprovaria um
+  // arquivo correto — e a tentação seguinte seria tirar a regra inteira.
+  // Pelo NOME, não pelo conteúdo: App_js_telas.html tem a palavra "<script"
+  // dentro de uma string, e um crivo por conteúdo o classificaria errado.
+  const parte = /(^|\/)[Aa]pp_(css|js_)/.test(arq);
+  const blocos = parte ? [html] : scriptsDe(html);
+  ok('tem bloco de script', blocos.length > 0,
+    parte ? 'parte do App vazia' : 'nenhum <script> com código');
 
   blocos.forEach(function (b, i) {
     let erro = '';

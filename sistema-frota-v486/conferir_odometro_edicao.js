@@ -357,7 +357,7 @@ ok('webExcluirOdometro também',
   ctx.webExcluirOdometro('token', ref('2026-10-20', 150583)).ok === true);
 
 console.log('\n12. As duas pontas: tela e servidor');
-const app = fs.readFileSync('App.html', 'utf8');
+const app = require('./app_efetivo')();
 ok('a tela só mostra os botões para quem pode gravar',
   /\['OPERADOR', 'ADMIN'\]\.indexOf\(SESSAO\.perfil\) === -1\) return dados;/.test(app),
   'botão para quem não pode gravar falha no servidor e parece defeito');

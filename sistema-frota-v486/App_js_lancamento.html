@@ -1,0 +1,206 @@
+  // ------------------------------------------- corrigir / excluir lançamento (V4.8)
+
+  function telaLancamentos() {
+    el('tela').innerHTML =
+      '<h2 class="titulo">Corrigir / excluir lançamento</h2>' +
+      '<p class="sub">Lançamentos do período aberto. Use <b>Corrigir</b> para ajustar qualquer campo ou <b>Excluir</b> para remover. ' +
+        'Tudo fica registrado em "Lançamentos Excluídos", com quem fez e por quê.</p>' +
+      '<div class="barra">' +
+        '<div><label for="corrVeiculo">Veículo / patrimônio</label>' +
+          '<input type="text" id="corrVeiculo" list="listaVeiculosCorr" autocomplete="off" placeholder="todos">' +
+          datalistVeiculos('listaVeiculosCorr', false) + '</div>' +
+        '<div><label for="corrTermo">Buscar (ID, tipo, NF, observação)</label>' +
+          '<input type="text" id="corrTermo" placeholder="ex.: 12345, Oficina, LAN-2026…"></div>' +
+        '<div style="flex:0 0 auto;align-self:flex-end"><button class="acao secundaria" onclick="rodarLancamentosCorrecao()">🔍 Buscar</button></div>' +
+      '</div>' +
+      '<div id="painelExclusao"></div>' +
+      '<div id="saidaCorrecao"><div class="carregando">carregando…</div></div>' +
+      '<div class="cartao"><b>Exclusões recentes</b><div id="saidaExcluidos" style="margin-top:8px"><div class="sub2">carregando…</div></div></div>';
+    el('corrTermo').addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); rodarLancamentosCorrecao(); } });
+    el('corrVeiculo').addEventListener('change', rodarLancamentosCorrecao);
+    rodarLancamentosCorrecao();
+    carregarExcluidos();
+  }
+
+  function rodarLancamentosCorrecao() {
+    el('saidaCorrecao').innerHTML = '<div class="carregando">buscando…</div>';
+    google.script.run.withSuccessHandler(function (d) {
+      if (d.mensagem && !d.itens) { el('saidaCorrecao').innerHTML = '<div class="aviso">' + esc(d.mensagem) + '</div>'; return; }
+      window.LANC_CORRECAO = d.itens || [];
+      if (!window.LANC_CORRECAO.length) {
+        el('saidaCorrecao').innerHTML = '<div class="cartao">Nenhum lançamento no período aberto (' + esc(d.periodo) + ') para esse filtro.</div>';
+        return;
+      }
+      var linhas = window.LANC_CORRECAO.map(function (l, i) {
+        return '<tr><td>' + esc(l.data) + '</td><td>' + esc(l.placa) + '</td><td>' + esc(l.tipo) +
+          (l.detalhe ? '<div class="sub2">' + esc(l.detalhe) + '</div>' : '') + '</td>' +
+          '<td>' + esc(l.documento) + '</td>' +
+          '<td class="num">' + (l.litros ? num(l.litros, 3) : '') + '</td>' +
+          '<td class="num">' + brl(l.valor) + '</td>' +
+          '<td class="sub2">' + esc(l.id) + '</td>' +
+          '<td style="white-space:nowrap"><button class="acao secundaria" style="padding:4px 10px" onclick="abrirCorrecaoLancamento(' + i + ')">Corrigir</button> ' +
+          '<button class="acao perigo" style="padding:4px 10px" onclick="excluirLancamento(' + i + ')">Excluir</button></td></tr>';
+      }).join('');
+      el('saidaCorrecao').innerHTML =
+        '<div class="cartao" style="padding:0;overflow:hidden"><div class="rolagem"><table><thead><tr>' +
+        '<th>Data</th><th>Placa</th><th>Tipo</th><th>NF / Doc.</th><th class="num">Litros</th><th class="num">Valor</th><th>ID</th><th></th>' +
+        '</tr></thead><tbody>' + linhas + '</tbody></table></div></div>' +
+        '<div class="contagem">' + window.LANC_CORRECAO.length + ' lançamento(s) • período ' + esc(d.periodo) + '</div>';
+    }).withFailureHandler(function (e) {
+      el('saidaCorrecao').innerHTML = '<div class="erro-caixa">' + esc(e.message) + '</div>';
+    }).webLancamentosCorrecao(TOKEN, { veiculo: el('corrVeiculo').value, termo: el('corrTermo').value });
+  }
+
+  // ------------------------------------------- corrigir lançamento (V4.8)
+  function opcoesSelect(lista, atual, vazio) {
+    return (vazio !== undefined ? '<option value="">' + esc(vazio) + '</option>' : '') +
+      (lista || []).map(function (x) {
+        return '<option' + (String(x) === String(atual) ? ' selected' : '') + '>' + esc(x) + '</option>';
+      }).join('');
+  }
+
+  function abrirCorrecaoLancamento(i) {
+    var l = (window.LANC_CORRECAO || [])[i];
+    if (!l) return;
+    window.LANC_CORRIGIR = l;
+    var tipoAtual = (CONFIG.tipos || []).indexOf(l.tipoOriginal) !== -1 ? l.tipoOriginal : '';
+    el('painelExclusao').innerHTML =
+      '<div class="cartao" style="border:2px solid #F47820;max-width:680px">' +
+        '<b>Corrigir lançamento</b> <span class="sub2">' + esc(l.id || 'sem ID') + '</span>' +
+        '<div class="linha">' +
+          '<div><label for="cxData">Data</label><input type="date" id="cxData" min="' + CONFIG.inicio + '" max="' + CONFIG.fim + '" value="' + esc(l.dataIso) + '"></div>' +
+          '<div><label for="cxPlaca">Veículo / patrimônio</label><input type="text" id="cxPlaca" list="listaVeiculosCx" autocomplete="off" value="' + esc(l.placa) + '">' +
+            datalistVeiculos('listaVeiculosCx', true) + '</div>' +
+        '</div>' +
+        '<label for="cxTipo">Tipo de despesa</label><select id="cxTipo">' + opcoesSelect(CONFIG.tipos, tipoAtual, tipoAtual ? undefined : '— escolha —') + '</select>' +
+        '<div id="cxOficina">' +
+          '<div class="linha"><div><label for="cxNatureza">Natureza</label><select id="cxNatureza">' + opcoesSelect(CONFIG.naturezasOficina, l.naturezaOficina) + '</select></div>' +
+          '<div style="flex:2"><label for="cxDetalhe">Peça / serviço</label><input type="text" id="cxDetalhe" value="' + esc(l.detalheOficina) + '"></div></div>' +
+        '</div>' +
+        '<div id="cxTanque"><label for="cxOrigem">Origem do combustível</label><select id="cxOrigem">' +
+          opcoesSelect(CONFIG.tiposAbastecimento || ['Interno', 'Externo'], l.tipoAbastecimento || 'Externo') + '</select>' +
+          '<div class="sub2">Interno: o valor é recalculado pelo custo do tanque.</div></div>' +
+        '<div class="linha">' +
+          '<div><label for="cxLitros" id="cxRotuloLitros">Litros</label><input type="number" id="cxLitros" step="0.001" min="0" value="' + (l.litros || '') + '"></div>' +
+          '<div><label for="cxValor">Valor R$</label><input type="number" id="cxValor" step="0.01" min="0" value="' + (l.valor || '') + '"></div>' +
+          '<div id="cxKmBloco"><label for="cxKm">KM / horímetro</label><input type="number" id="cxKm" step="1" min="0" value="' + esc(l.km) + '"></div>' +
+        '</div>' +
+        '<div class="linha">' +
+          '<div><label for="cxFornecedor">Fornecedor</label><select id="cxFornecedor">' + opcoesSelect(CONFIG.fornecedores, l.fornecedor, '— sem fornecedor —') + '</select></div>' +
+          '<div><label for="cxDoc">NF / OS / Documento</label><input type="text" id="cxDoc" value="' + esc(l.documento) + '"></div>' +
+        '</div>' +
+        '<label for="cxObs">Observação</label><input type="text" id="cxObs" value="' + esc(l.observacao) + '">' +
+        '<label for="cxMotivo">Motivo da correção (obrigatório, mínimo 10 caracteres)</label>' +
+        '<input type="text" id="cxMotivo" placeholder="ex.: valor da NF digitado errado">' +
+        '<div class="sub2" style="margin-top:6px">O original vai para "Lançamentos Excluídos" com o motivo e o corrigido é gravado com as mesmas validações de um lançamento novo. ' +
+          'Se for abastecimento do tanque interno, o estoque e os custos posteriores são recalculados.</div>' +
+        '<div style="display:flex;gap:8px;margin-top:10px">' +
+          '<button class="acao" id="btnCx" onclick="salvarCorrecaoLancamento()">Salvar correção</button>' +
+          '<button class="acao secundaria" onclick="el(\'painelExclusao\').innerHTML=\'\'">Cancelar</button>' +
+        '</div><div id="msgCx" style="margin-top:8px"></div>' +
+      '</div>';
+    el('cxTipo').addEventListener('change', ajustarCorrecao);
+    el('cxOrigem').addEventListener('change', ajustarCorrecao);
+    ajustarCorrecao();
+    el('painelExclusao').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  }
+
+  function ajustarCorrecao() {
+    var tipo = el('cxTipo').value;
+    var doTanque = (CONFIG.tiposDoTanque || []).indexOf(tipo) !== -1;
+    var combustivel = (CONFIG.tiposCombustivel || []).indexOf(tipo) !== -1;
+    var comLitros = (CONFIG.tiposComLitros || []).indexOf(tipo) !== -1;
+    el('cxOficina').style.display = (CONFIG.tiposOficina || []).indexOf(tipo) !== -1 ? '' : 'none';
+    el('cxTanque').style.display = doTanque ? '' : 'none';
+    el('cxKmBloco').style.display = combustivel ? '' : 'none';
+    el('cxLitros').disabled = !comLitros;
+    el('cxRotuloLitros').textContent = (CONFIG.tiposKg || []).indexOf(tipo) !== -1 ? 'Quantidade (kg)' : 'Litros';
+    var interno = doTanque && el('cxOrigem').value === 'Interno';
+    el('cxValor').disabled = interno;
+    if (interno) el('cxValor').placeholder = 'calculado pela bomba';
+  }
+
+  function salvarCorrecaoLancamento() {
+    var l = window.LANC_CORRIGIR;
+    if (!l) return;
+    var motivo = el('cxMotivo').value.trim();
+    if (motivo.length < 10) { el('msgCx').innerHTML = '<div class="erro-caixa">Escreva o motivo da correção (mínimo 10 caracteres).</div>'; return; }
+    if (!el('cxTipo').value) { el('msgCx').innerHTML = '<div class="erro-caixa">Escolha o tipo de despesa.</div>'; return; }
+    var tipo = el('cxTipo').value;
+    var doTanque = (CONFIG.tiposDoTanque || []).indexOf(tipo) !== -1;
+    var combustivel = (CONFIG.tiposCombustivel || []).indexOf(tipo) !== -1;
+    var oficina = (CONFIG.tiposOficina || []).indexOf(tipo) !== -1;
+    var dados = {
+      data: el('cxData').value, placa: String(el('cxPlaca').value || '').trim(), tipo: tipo,
+      litros: el('cxLitros').disabled ? '' : el('cxLitros').value,
+      valor: el('cxValor').disabled ? '' : el('cxValor').value,
+      km: combustivel ? el('cxKm').value : '', forcarKm: false,
+      fornecedor: el('cxFornecedor').value,
+      tipoAbastecimento: doTanque ? el('cxOrigem').value : '',
+      documento: el('cxDoc').value, observacao: el('cxObs').value,
+      naturezaOficina: oficina ? el('cxNatureza').value : '',
+      detalheOficina: oficina ? el('cxDetalhe').value : ''
+    };
+    el('btnCx').disabled = true;
+    el('msgCx').innerHTML = '<div class="sub2">salvando a correção…</div>';
+    google.script.run.withSuccessHandler(function (r) {
+      el('btnCx').disabled = false;
+      if (!r.ok) { el('msgCx').innerHTML = '<div class="erro-caixa">' + esc(r.mensagem) + '</div>'; return; }
+      el('painelExclusao').innerHTML = '<div class="ok-caixa" style="max-width:680px">' + esc(r.mensagem) + '</div>';
+      rodarLancamentosCorrecao(); carregarExcluidos();
+    }).withFailureHandler(function (e) {
+      el('btnCx').disabled = false;
+      el('msgCx').innerHTML = '<div class="erro-caixa">' + esc(e.message) + '</div>';
+    }).webCorrigirLancamento(TOKEN, l.id, { linha: l.linha, placa: l.placa, data: l.data }, dados, motivo);
+  }
+
+  function excluirLancamento(i) {
+    var l = (window.LANC_CORRECAO || [])[i];
+    if (!l) return;
+    window.LANC_EXCLUIR = l;
+    el('painelExclusao').innerHTML =
+      '<div class="cartao" style="border:2px solid #A52422;max-width:620px">' +
+        '<b style="color:#A52422">Excluir este lançamento?</b>' +
+        '<div style="margin:8px 0">' + esc(l.data) + ' • <b>' + esc(l.placa) + '</b> • ' + esc(l.tipo) + ' • <b>' + brl(l.valor) + '</b>' +
+          (l.documento ? ' • NF ' + esc(l.documento) : '') + '<div class="sub2">' + esc(l.id) + '</div></div>' +
+        '<label for="motivoExclusao">Justificativa (obrigatória, mínimo 10 caracteres)</label>' +
+        '<textarea id="motivoExclusao" rows="2" placeholder="ex.: valor digitado errado; a NF 123 é de R$ 150,00"></textarea>' +
+        '<div style="display:flex;gap:8px;margin-top:10px">' +
+          '<button class="acao perigo" id="btnConfirmaExclusao" onclick="confirmarExclusaoLancamento()">🗑️ Confirmar exclusão</button>' +
+          '<button class="acao secundaria" onclick="el(\'painelExclusao\').innerHTML=\'\'">Cancelar</button>' +
+        '</div><div id="msgExclusao" style="margin-top:8px"></div>' +
+      '</div>';
+    el('painelExclusao').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    el('motivoExclusao').focus();
+  }
+
+  function confirmarExclusaoLancamento() {
+    var l = window.LANC_EXCLUIR;
+    var motivo = el('motivoExclusao').value.trim();
+    if (!l) return;
+    if (motivo.length < 10) {
+      el('msgExclusao').innerHTML = '<div class="erro-caixa">Escreva a justificativa com pelo menos 10 caracteres.</div>';
+      return;
+    }
+    el('btnConfirmaExclusao').disabled = true;
+    el('msgExclusao').innerHTML = '<div class="sub2">excluindo…</div>';
+    google.script.run.withSuccessHandler(function (r) {
+      if (!r.ok) {
+        el('btnConfirmaExclusao').disabled = false;
+        el('msgExclusao').innerHTML = '<div class="erro-caixa">' + esc(r.mensagem) + '</div>';
+        return;
+      }
+      el('painelExclusao').innerHTML = '<div class="ok-caixa" style="max-width:620px">' + esc(r.mensagem) + '</div>';
+      rodarLancamentosCorrecao(); carregarExcluidos();
+    }).withFailureHandler(function (e) {
+      el('btnConfirmaExclusao').disabled = false;
+      el('msgExclusao').innerHTML = '<div class="erro-caixa">' + esc(e.message) + '</div>';
+    }).webExcluirLancamento(TOKEN, l.id, motivo, { linha: l.linha, placa: l.placa, data: l.data });
+  }
+
+  function carregarExcluidos() {
+    google.script.run.withSuccessHandler(function (d) {
+      if (el('saidaExcluidos')) el('saidaExcluidos').innerHTML = tabela(d, 'Nenhuma exclusão registrada.');
+    }).withFailureHandler(function () {}).webLancamentosExcluidos(TOKEN, 20);
+  }
+

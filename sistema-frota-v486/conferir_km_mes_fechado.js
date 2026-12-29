@@ -360,7 +360,7 @@ console.log('\n7. Regras estáticas');
   ok('a confirmação é estrita (=== true)',
     (fonte.match(/confirmarFechado === true/g) || []).length >= 2,
     'um valor qualquer vindo da tela não pode valer por confirmação');
-  const app = fs.readFileSync('App.html', 'utf8');
+  const app = require('./app_efetivo')();
   ok('a tela trata mesFechado nos três lugares',
     (app.match(/mesFechado/g) || []).length >= 4,
     'servidor que pergunta e tela que não ouve é recusa sem saída');

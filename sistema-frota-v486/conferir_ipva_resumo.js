@@ -150,7 +150,7 @@ ck('o IPVA do cadastro continua sendo só sugestão',
   /const sugerido = Number\(v\[COL_VEIC\.IPVA - 1\]\) \|\| 0;/
     .test(fs.readFileSync('Codigo.gs', 'utf8')));
 ck('e o cadastro não oferece mais o campo Emplacamento',
-  !/id="vEmplacamento"/.test(fs.readFileSync('App.html', 'utf8')));
+  !/id="vEmplacamento"/.test(require('./app_efetivo')()));
 ck('mas a coluna da planilha NÃO foi removida (deslocaria todas as outras)',
   ctx.COL_VEIC.EMPLACAMENTO === 7 && ctx.COL_VEIC.IPVA === 13);
 

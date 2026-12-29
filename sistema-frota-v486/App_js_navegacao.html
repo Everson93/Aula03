@@ -1,0 +1,305 @@
+  // ------------------------------------------------------------- navegação
+  var MENU = [
+    { grupo: 'Operação', itens: [
+      { id: 'inicio', icone: '🏠', rotulo: 'Início', busca: 'painel indicadores home', fn: telaInicio },
+      { id: 'lancar', icone: '➕', rotulo: 'Novo lançamento', busca: 'despesa abastecimento gastar', fn: telaLancar },
+      { id: 'lancamentos', icone: '🗑️', rotulo: 'Corrigir / excluir lançamento', busca: 'apagar remover errado despesa estornar justificativa', fn: telaLancamentos },
+      { id: 'bomba', icone: '⛽', rotulo: 'Carga na bomba', busca: 'tanque diesel arla abastecer nota estoque combustível', fn: telaBomba },
+      { id: 'consulta', icone: '🔍', rotulo: 'Consultar veículo', busca: 'placa extrato', fn: telaConsulta },
+      { id: 'preventiva', icone: '🔧', rotulo: 'Manutenção preventiva', busca: 'óleo revisão vencimento troca filtro pneu rodízio plano', fn: telaPreventiva }
+    ] },
+    { grupo: 'Relatórios', itens: [
+      { id: 'relatorios', icone: '📈', rotulo: 'Relatórios', busca: 'manutenção consumo ranking evolução', fn: telaRelatorios },
+      { id: 'resumo', icone: '📋', rotulo: 'Resumo por veículo', busca: 'todos custo tabela', fn: telaResumo },
+      { id: 'rateio', icone: '🏬', rotulo: 'Rateio por centro', busca: 'loja combo depósito', fn: telaRateio },
+      { id: 'orcamento', icone: '🎯', rotulo: 'Orçamento por centro', busca: 'previsto meta desvio estouro projeção verba', fn: telaOrcamento }
+    ] },
+    { grupo: 'Cadastros', itens: [
+      { id: 'veiculos', icone: '🚛', rotulo: 'Veículos', busca: 'frota cadastro placa novo', fn: telaVeiculos },
+      { id: 'fornecedores', icone: '🏪', rotulo: 'Fornecedores', busca: 'oficina posto distribuidora cnpj peças', fn: telaFornecedores },
+      { id: 'centros', icone: '🏢', rotulo: 'Centros de custo', busca: 'percentual rateio loja', fn: telaCentros }
+    ] },
+    { grupo: 'Administração', itens: [
+      { id: 'pendencias', icone: '⚠️', rotulo: 'Pendências', busca: 'conferência revisar inconsistência problema', fn: telaPendencias },
+      { id: 'depreciacao', icone: '📉', rotulo: 'Depreciação mensal', busca: 'depreciação competência veículos patrimônio', fn: telaDepreciacao },
+      { id: 'pedagio', icone: '🛣️', rotulo: 'Importar pedágio', busca: 'pedágio sem parar fatura tag importar', fn: telaPedagio },
+      { id: 'paletes', icone: '📦', rotulo: 'Paletes por loja', busca: 'palete rateio depósito volume loja romaneio carga', fn: telaPaletes },
+      { id: 'ipva', icone: '🧾', rotulo: 'Lançar IPVA anual', busca: 'ipva imposto licenciamento parcelas doze anual', fn: telaIpva },
+      { id: 'fechamento', icone: '🔒', rotulo: 'Fechamento', busca: 'validar fechar mês período', fn: telaFechamento },
+      { id: 'arquivo', icone: '🗄️', rotulo: 'Arquivar anos antigos', busca: 'arquivo histórico limpar base lento ano antigo', fn: telaArquivo },
+      { id: 'saude', icone: '🛡️', rotulo: 'Saúde do sistema', busca: 'diagnóstico reparo backup segurança manutenção', fn: telaSaude },
+      { id: 'config', icone: '⚙️', rotulo: 'Configurações', busca: 'parâmetros pdf e-mail exportar', fn: telaConfig },
+      { id: 'usuarios', icone: '👥', rotulo: 'Usuários', busca: 'acesso perfil senha permissão', fn: telaUsuarios },
+      { id: 'log', icone: '🧾', rotulo: 'Atividade', busca: 'log auditoria quem', fn: telaLog }
+    ] }
+  ];
+
+  /** Todos os itens numa lista só, para busca e navegação. */
+  function itensDoMenu() {
+    return MENU.reduce(function (lista, grupo) { return lista.concat(grupo.itens); }, []);
+  }
+
+  function telaPorId(id) {
+    return itensDoMenu().filter(function (t) { return t.id === id; })[0];
+  }
+
+  /** Grupos que o usuário recolheu ficam guardados na sessão do navegador. */
+  function gruposFechados() {
+    try { return JSON.parse(sessionStorage.getItem('gruposFechados') || '[]'); }
+    catch (e) { return []; }
+  }
+  function guardarGrupos(lista) {
+    try { sessionStorage.setItem('gruposFechados', JSON.stringify(lista)); } catch (e) {}
+  }
+
+  function montarMenu(filtro) {
+    var termo = String(filtro || '').toLowerCase().trim();
+    var fechados = gruposFechados();
+    var achou = 0;
+
+    var html = MENU.map(function (grupo) {
+      var itens = grupo.itens.filter(function (item) {
+        if (SESSAO && SESSAO.telas && SESSAO.telas.indexOf(item.id) === -1) return false;
+        if (!termo) return true;
+        return (item.rotulo + ' ' + item.busca).toLowerCase().indexOf(termo) !== -1;
+      });
+      if (!itens.length) return '';
+      achou += itens.length;
+
+      // durante a busca todos os grupos aparecem abertos
+      var fechado = !termo && fechados.indexOf(grupo.grupo) !== -1;
+      return '<div class="grupo' + (fechado ? ' fechado' : '') +
+        '" data-grupo="' + esc(grupo.grupo) + '">' +
+        '<button class="titulo-grupo" onclick="alternarGrupo(' + jsArg(grupo.grupo) + ')">' +
+          '<span class="seta">▼</span>' + esc(grupo.grupo) + '</button>' +
+        '<div class="itens">' + itens.map(function (item) {
+          return '<button class="item" data-tela="' + esc(item.id) +
+            '" onclick="abrir(' + jsArg(item.id) + ')">' +
+            '<span class="icone">' + item.icone + '</span>' + esc(item.rotulo) +
+            (item.selo ? '<span class="selo">' + item.selo + '</span>' : '') +
+            '</button>';
+        }).join('') + '</div></div>';
+    }).join('');
+
+    el('nav').innerHTML = achou ? html
+      : '<div class="vazio">Nada encontrado para “' + esc(termo) + '”.</div>';
+    marcarAtivo();
+  }
+
+  function marcarAtivo() {
+    Array.prototype.forEach.call(el('nav').querySelectorAll('.item'), function (botao) {
+      botao.classList.toggle('ativo', botao.getAttribute('data-tela') === TELA);
+    });
+  }
+
+  function alternarGrupo(nome) {
+    var fechados = gruposFechados();
+    var i = fechados.indexOf(nome);
+    if (i === -1) fechados.push(nome); else fechados.splice(i, 1);
+    guardarGrupos(fechados);
+    montarMenu(el('buscaMenu') ? el('buscaMenu').value : '');
+  }
+
+  function abrir(id) {
+    var item = telaPorId(id);
+    if (!item) return;
+    if (!SESSAO || !SESSAO.telas || SESSAO.telas.indexOf(id) === -1) { status('Seu perfil não possui acesso a esta tela.', true); return; }
+    TELA = id;
+    marcarAtivo();
+    fecharMenuNoCelular();
+    item.fn();
+  }
+
+  function alternarMenu() {
+    var aberto = el('nav').classList.toggle('aberto');
+    el('veu').classList.toggle('aberto', aberto);
+  }
+
+  function fecharMenuNoCelular() {
+    if (window.innerWidth <= 860) {
+      el('nav').classList.remove('aberto');
+      el('veu').classList.remove('aberto');
+    }
+  }
+
+  /** Marca quantas pendências existem diretamente no módulo de Pendências. */
+  function atualizarSelo(pendencias) {
+    var item = telaPorId('pendencias');
+    if (!item) return;
+    item.selo = pendencias > 0 ? String(pendencias) : null;
+    montarMenu(el('buscaMenu') ? el('buscaMenu').value : '');
+  }
+
+  // ----- busca do menu: filtra enquanto digita, Enter abre o primeiro resultado
+  document.addEventListener('input', function (evento) {
+    if (evento.target.id === 'buscaMenu') montarMenu(evento.target.value);
+  });
+
+  document.addEventListener('keydown', function (evento) {
+    var busca = el('buscaMenu');
+    if (!busca) return;
+
+    // "/" em qualquer lugar foca a busca (menos enquanto se digita num campo)
+    var digitando = ['INPUT', 'SELECT', 'TEXTAREA'].indexOf(
+      document.activeElement.tagName) !== -1;
+    if (evento.key === '/' && !digitando) {
+      evento.preventDefault();
+      busca.focus();
+      busca.select();
+      return;
+    }
+    if (document.activeElement !== busca) return;
+
+    if (evento.key === 'Enter') {
+      var primeiro = el('nav').querySelector('.item');
+      if (primeiro) {
+        abrir(primeiro.getAttribute('data-tela'));
+        busca.blur();
+      }
+    }
+    if (evento.key === 'Escape') {
+      busca.value = '';
+      montarMenu('');
+      busca.blur();
+    }
+  });
+
+  // ------------------------------------------------------------ autenticação e carga
+  function mostrarLogin(mensagem) {
+    el('loginTela').style.display = 'grid';
+    el('trocaSenhaTela').style.display = 'none';
+    el('cabecalhoApp').style.display = 'none';
+    el('corpoApp').style.display = 'none';
+    if (mensagem) el('loginMsg').innerHTML = '<div class="erro-caixa">' + esc(mensagem) + '</div>';
+  }
+
+  function mostrarTrocaSenha() {
+    el('loginTela').style.display = 'none';
+    el('trocaSenhaTela').style.display = 'grid';
+    el('cabecalhoApp').style.display = 'none';
+    el('corpoApp').style.display = 'none';
+    el('trocaSenhaMsg').innerHTML = '';
+    el('trocaAtual').value = '';
+    el('trocaNova').value = '';
+    el('trocaConfirmar').value = '';
+    setTimeout(function(){ el('trocaAtual').focus(); }, 50);
+  }
+
+  function confirmarTrocaObrigatoria() {
+    var atual = el('trocaAtual').value;
+    var nova = el('trocaNova').value;
+    var confirmar = el('trocaConfirmar').value;
+    var msg = el('trocaSenhaMsg');
+    if (!atual || !nova || !confirmar) {
+      msg.innerHTML = '<div class="erro-caixa">Preencha os três campos.</div>'; return;
+    }
+    if (nova.length < 10) {
+      msg.innerHTML = '<div class="erro-caixa">A nova senha precisa ter pelo menos 10 caracteres.</div>'; return;
+    }
+    if (nova !== confirmar) {
+      msg.innerHTML = '<div class="erro-caixa">A confirmação não corresponde à nova senha.</div>'; return;
+    }
+    if (nova === atual) {
+      msg.innerHTML = '<div class="erro-caixa">A nova senha precisa ser diferente da senha temporária/atual.</div>'; return;
+    }
+    var botao = el('btnTrocarSenha');
+    botao.disabled = true; botao.textContent = 'Salvando…';
+    google.script.run
+      .withSuccessHandler(function(r){
+        botao.disabled = false; botao.textContent = 'Salvar nova senha';
+        if (!r.ok) { msg.innerHTML = '<div class="erro-caixa">' + esc(r.mensagem) + '</div>'; return; }
+        SESSAO = r.usuario || SESSAO;
+        msg.innerHTML = '<div class="ok-caixa">' + esc(r.mensagem) + '</div>';
+        setTimeout(function(){ el('trocaSenhaTela').style.display='none'; carregarSistema(); }, 600);
+      })
+      .withFailureHandler(function(e){
+        botao.disabled=false; botao.textContent='Salvar nova senha';
+        msg.innerHTML='<div class="erro-caixa">'+esc(e.message)+'</div>';
+      })
+      .webTrocarMinhaSenha(TOKEN, atual, nova);
+  }
+
+  function aplicarBootstrapCliente(pacote, inicial) {
+    if (!pacote || !pacote.ok) {
+      mostrarLogin(pacote && pacote.mensagem ? pacote.mensagem : 'Não foi possível carregar o sistema.');
+      return false;
+    }
+    SESSAO = pacote.usuario || SESSAO;
+    if (pacote.trocarSenha === true || (SESSAO && SESSAO.trocarSenha === true)) {
+      mostrarTrocaSenha(); return false;
+    }
+
+    CONFIG = pacote.config;
+    OPCOES = pacote.filtros || { centros:[], categorias:[] };
+    INICIO_CLIENTE = pacote.inicio || null;
+    if (!CONFIG) { mostrarLogin('Configuração do sistema indisponível.'); return false; }
+
+    el('loginTela').style.display = 'none';
+    el('trocaSenhaTela').style.display = 'none';
+    el('cabecalhoApp').style.display = 'flex';
+    el('corpoApp').style.display = 'grid';
+    el('meta').textContent = dataBR(CONFIG.inicio) + ' a ' + dataBR(CONFIG.fim) + '  •  ' + CONFIG.mes;
+    el('usuarioTopo').innerHTML = '<span>' + esc(SESSAO.nome || SESSAO.email) + ' • ' + esc(SESSAO.perfil) + '</span>' +
+      '<button onclick="sair()">Sair</button>';
+    el('btnLancarTopo').style.display = SESSAO.telas.indexOf('lancar') !== -1 ? '' : 'none';
+    montarMenu();
+
+    if (SESSAO.telas.indexOf(inicial) === -1) inicial = 'inicio';
+    if (inicial === 'inicio' && INICIO_CLIENTE) {
+      TELA = 'inicio'; marcarAtivo(); renderizarInicio(INICIO_CLIENTE);
+    } else {
+      abrir(inicial);
+    }
+    return true;
+  }
+
+  function entrar() {
+    var email = el('loginEmail').value.trim();
+    var senha = el('loginSenha').value;
+    if (!email || !senha) { mostrarLogin('Informe e-mail e senha.'); return; }
+    var inicial = (TELA === 'painel' ? 'inicio' : TELA);
+    var botao = el('btnLogin');
+    botao.disabled = true; botao.textContent = 'Entrando…';
+    google.script.run
+      .withSuccessHandler(function (r) {
+        botao.disabled = false; botao.textContent = 'Entrar';
+        if (!r || !r.ok) { mostrarLogin(r && r.mensagem ? r.mensagem : 'Não foi possível entrar.'); return; }
+        TOKEN = r.token; SESSAO = r.usuario;
+        try { sessionStorage.setItem('tokenFrota', TOKEN); } catch (e) {}
+        if (r.trocarSenha === true || (SESSAO && SESSAO.trocarSenha === true)) mostrarTrocaSenha();
+        else aplicarBootstrapCliente(r, inicial);
+      })
+      .withFailureHandler(function (erro) { botao.disabled=false; botao.textContent='Entrar'; mostrarLogin(erro.message); })
+      .webLoginBootstrap(email, senha, inicial);
+  }
+
+  function sair() {
+    var antigo = TOKEN;
+    TOKEN = ''; SESSAO = null;
+    try { sessionStorage.removeItem('tokenFrota'); } catch (e) {}
+    google.script.run.withSuccessHandler(function () { location.reload(); }).webLogout(antigo);
+  }
+
+  function carregarSistema() {
+    var inicial = (TELA === 'painel' ? 'inicio' : TELA);
+    google.script.run
+      .withSuccessHandler(function (pacote) {
+        aplicarBootstrapCliente(pacote, inicial);
+      })
+      .withFailureHandler(function (erro) {
+        TOKEN=''; SESSAO=null; INICIO_CLIENTE=null;
+        try { sessionStorage.removeItem('tokenFrota'); } catch(e) {}
+        mostrarLogin(erro.message);
+      })
+      .webBootstrap(TOKEN, inicial);
+  }
+
+  document.addEventListener('keydown', function(e) {
+    if (e.key === 'Enter' && el('loginTela').style.display !== 'none' &&
+        (document.activeElement === el('loginEmail') || document.activeElement === el('loginSenha'))) entrar();
+  });
+
+  try { TOKEN = sessionStorage.getItem('tokenFrota') || ''; } catch (e) {}
+  if (TOKEN) carregarSistema();
+  else mostrarLogin();
+

@@ -346,7 +346,7 @@ ok('e o limite já calculado, na MESMA ida da última leitura',
   Math.abs(ctxv.ritmoKmDia.limite - 1200) < 0.001,
   '3 x 400 = 1.200, abaixo do teto de 1.500');
 
-const app = fs.readFileSync('App.html', 'utf8');
+const app = require('./app_efetivo')();
 const fonte = fs.readFileSync('Codigo.gs', 'utf8');
 ok('a tela avalia o lado de cima junto com o de baixo',
   /function avaliarKmDigitado\(\)[\s\S]{0,300}avaliarKmAlto\(\);/.test(app),

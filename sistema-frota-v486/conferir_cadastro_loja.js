@@ -353,7 +353,7 @@ const fonte = fs.readFileSync('Codigo.gs', 'utf8');
     new RegExp('function ' + f + '[\\s\\S]{0,120}autorizarContextoWeb_\\(token, .ADMIN.\\)').test(fonte),
     'cadastro de loja mexe em rateio: OPERADOR não pode');
 });
-const app = fs.readFileSync('App.html', 'utf8');
+const app = require('./app_efetivo')();
 ok('a tela só mostra o cadastro para ADMIN',
   /\(admin\s*\n?\s*\? '<div class="cartao" style="max-width:620px"><b>Cadastrar loja<\/b>'/.test(app),
   'botão para quem não pode falha no servidor e parece defeito');

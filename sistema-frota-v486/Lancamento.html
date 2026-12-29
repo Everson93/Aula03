@@ -46,6 +46,11 @@
   <select id="tipo"></select>
   <div class="dica" id="dicaTipo"></div>
 
+  <div id="blocoPneu" style="display:none;background:#F6F6F6;border:1px solid #CFCFCF;border-radius:8px;padding:10px;margin-top:10px">
+    <label for="tipoPneu">Pneu</label>
+    <select id="tipoPneu"><option value="">— escolha —</option><option>Pneu novo</option><option>Pneu recapado</option></select>
+  </div>
+
   <div id="blocoOficina" style="display:none;background:#FFF9F4;border:1px solid #F0B88E;border-radius:8px;padding:10px;margin-top:10px">
     <b>Detalhamento da oficina</b>
     <label for="naturezaOficina">Natureza da despesa</label>
@@ -210,6 +215,8 @@
 
   function ajustarOficina() {
     var tipo = document.getElementById('tipo').value;
+    document.getElementById('blocoPneu').style.display = tipo === 'Pneus' ? 'block' : 'none';
+    if (tipo !== 'Pneus') document.getElementById('tipoPneu').value = '';
     var eh = CONFIG && (CONFIG.tiposOficina || []).indexOf(tipo) !== -1;
     document.getElementById('blocoOficina').style.display = eh ? 'block' : 'none';
     if (!eh) {
@@ -324,6 +331,7 @@
       observacao: document.getElementById('observacao').value,
       naturezaOficina: document.getElementById('naturezaOficina').value,
       detalheOficina: document.getElementById('detalheOficina').value,
+      tipoPneu: document.getElementById('tipoPneu').value,
       permitirDuplicado: permitirDuplicado === true
     };
     google.script.run
@@ -353,7 +361,7 @@
   }
 
   function limparValores() {
-    ['litros', 'valor', 'km', 'documento', 'observacao', 'detalheOficina'].forEach(function (id) {
+    ['litros', 'valor', 'km', 'documento', 'observacao', 'detalheOficina', 'tipoPneu'].forEach(function (id) {
       document.getElementById(id).value = '';
     });
     if (document.getElementById('naturezaOficina').options.length) document.getElementById('naturezaOficina').selectedIndex = 0;

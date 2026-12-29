@@ -415,7 +415,7 @@ ok('o histórico não vem junto quando falha', r.historico === undefined);
 
 console.log('\n6. As duas pontas, tela e servidor');
 const fonte = fs.readFileSync('Codigo.gs', 'utf8');
-const app = fs.readFileSync('App.html', 'utf8');
+const app = require('./app_efetivo')();
 ok('o estorno é só para quem pode gravar',
   /function webEstornarAbastecimento[\s\S]{0,160}autorizarContextoWeb_\(token, \['OPERADOR', 'ADMIN'\]\)/.test(fonte));
 ok('a tela esconde os botões de quem não pode',

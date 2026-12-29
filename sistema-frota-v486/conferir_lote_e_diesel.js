@@ -479,7 +479,7 @@ console.log('\n7. Os TRÊS formatadores conhecem os mesmos tipos');
 // sem erro, so com o ponto decimal que em pt-BR se le como milhar. Foi o que
 // aconteceu com 'litros' e 'media': o PDF ja sabia, a tela nao.
 const fonte7 = fs.readFileSync('Codigo.gs', 'utf8');
-const app7 = fs.readFileSync('App.html', 'utf8');
+const app7 = require('./app_efetivo')();
 const tiposUsados = {};
 (fonte7.match(/col_\('[^']*', *'([a-z0-9]+)'\)/g) || []).forEach(function (t) {
   tiposUsados[t.match(/, *'([a-z0-9]+)'\)$/)[1]] = true;

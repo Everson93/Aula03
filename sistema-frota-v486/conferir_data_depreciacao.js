@@ -238,7 +238,7 @@ const fonte = fs.readFileSync('Codigo.gs', 'utf8');
 ok('e é só para ADMIN',
   /function webDepreciacaoConfirmarData[\s\S]{0,140}autorizarContextoWeb_\(token, 'ADMIN'\)/.test(fonte),
   'confirmar data mexe em lançamento: OPERADOR não pode');
-const app = fs.readFileSync('App.html', 'utf8');
+const app = require('./app_efetivo')();
 ok('a tela tem o botão', /depConfirmarData\(this\)/.test(app));
 
 console.log(falhas ? '\n' + falhas + ' FALHA(S) de ' + provas : '\nTUDO OK: ' + provas + ' provas');

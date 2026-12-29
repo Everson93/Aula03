@@ -168,9 +168,9 @@ ctx.globalThis = ctx;
 vm.createContext(ctx);
 vm.runInContext(fs.readFileSync(arquivo, 'utf8') + `
   Object.assign(globalThis, { webSalvarParametro, apagarPeriodo_, periodoDoMes_,
-    impactoDoCorteNosFechados_, textoImpactoDoCorte_,
     normalizarFormatosParametros_, LINHA_PARAM_INICIAL,
-    normalizarMesReferencia_, PARAMETROS_PADRAO, salvarLancamento_, ABAS, COL_LANC, L_, COL_VEIC, COL_CENTRO });
+    normalizarMesReferencia_, PARAMETROS_PADRAO, salvarLancamento_, ABAS, COL_LANC, L_, COL_VEIC, COL_CENTRO,
+    DIA_CORTE_PADRAO_, DIA_CORTE_MES_CIVIL_, periodoDoMes_ });
   exigirExecucaoOperacional_ = function () {};
   exigirExecucaoLeitura_ = function () {};
   exigirExecucaoMutacao_ = function () {};
@@ -320,28 +320,48 @@ console.log('\n3. Mês já fechado: aceita, mas AVISA');
   ctx.__param.MES_REFERENCIA = '2026-11';
 })();
 
-console.log('\n4. Dia de corte');
+console.log('\n4. O período é fixo: mês civil');
+// V5.0: o dia de corte deixou de ser configurável. O período é sempre do dia 1
+// ao último dia do mês. Antes DIA_FIM_PERIODO era editável e reescrevia a
+// competência da base inteira — a operação mais cara e mais arriscada do
+// sistema, e a que o usuário nunca mais quis fazer.
+//
+// O que esta suíte guarda mudou junto: não é mais "o corte é validado", é
+// "o corte NÃO se mexe, e nada no sistema ainda o lê".
 (function () {
-  const derivado = salvar('DIA_INICIO_PERIODO', 1);
-  ok('o dia de abertura não é editável: é derivado do corte',
-    derivado.ok === false && /derivado/.test(String(derivado.mensagem)), derivado.mensagem);
-  ok('e não grava', !gravouAlgo());
-  [0, 32, 'abc'].forEach(function (v) {
-    const r = salvar('DIA_FIM_PERIODO', v);
-    ok('corte ' + JSON.stringify(v) + ' é recusado',
-      r.ok === false && /1 a 31/.test(String(r.mensagem)), r.mensagem);
+  ['DIA_FIM_PERIODO', 'DIA_INICIO_PERIODO'].forEach(function (nome) {
+    const r = salvar(nome, 15);
+    ok(nome + ' é recusado', r.ok === false, JSON.stringify(r));
+    ok('  e a recusa diz qual é a regra agora',
+      /mês civil|dia 1 ao último|período é fixo/i.test(String(r.mensagem)), r.mensagem);
   });
-  ctx.__efeitos = [];
-  const bom = salvar('DIA_FIM_PERIODO', 28);
-  ok('corte 28 é aceito', bom.ok === true, bom.mensagem);
-  ok('e a competência da base inteira é recalculada',
-    ctx.__efeitos.indexOf('formatarLancamentos') !== -1, JSON.stringify(ctx.__efeitos) +
-    ' — a coluna Período é fórmula: sem reescrevê-la, os relatórios ficam com o corte velho');
-  ok('o dia de abertura acompanha sozinho',
-    ctx.__gravados.some(function (g) { return g.nome === 'DIA_INICIO_PERIODO'; }),
-    JSON.stringify(ctx.__gravados));
-  ctx.__param.DIA_FIM_PERIODO = 25;
-  ctx.__param.DIA_INICIO_PERIODO = 26;
+  ok('e nada foi gravado', !gravouAlgo());
+
+  const fonte = fs.readFileSync('Codigo.gs', 'utf8');
+  // O parâmetro continua na aba, por compatibilidade. O perigo é ele MENTIR:
+  // mostrar 25 enquanto o sistema fecha no dia 31. Duas coisas impedem isso.
+  ok('ninguém lê o parâmetro para decidir o período',
+    !/param_\('DIA_FIM_PERIODO'\)/.test(fonte) &&
+    !/paramOuPadrao_\('DIA_FIM_PERIODO'/.test(fonte),
+    'se alguém ler, o corte volta a existir por uma porta que ninguém vê');
+  ok('o corte vem de uma constante só',
+    /function diaCortePeriodo_\(\)\s*\{\s*return DIA_CORTE_PADRAO_;/.test(fonte));
+  ok('e o Instalar FORÇA o valor na célula',
+    /const corteSaneado = DIA_CORTE_PADRAO_;/.test(fonte),
+    'preservar o valor antigo deixaria a aba Parâmetros mostrando um corte ' +
+    'que o sistema não obedece mais');
+  ok('a constante é mês civil', ctx.DIA_CORTE_PADRAO_ >= ctx.DIA_CORTE_MES_CIVIL_,
+    String(ctx.DIA_CORTE_PADRAO_));
+
+  // E o período que sai disso, mês a mês — inclusive fevereiro, que é onde
+  // uma tabela de 30/31 escrita à mão erraria.
+  [['2026-11', 1, 30], ['2026-12', 1, 31], ['2026-02', 1, 28], ['2024-02', 1, 29]]
+    .forEach(function (caso) {
+      const p = ctx.periodoDoMes_(caso[0]);
+      ok(caso[0] + ': de ' + caso[1] + ' a ' + caso[2],
+        p.inicio.getDate() === caso[1] && p.fim.getDate() === caso[2],
+        p.inicio.toDateString() + ' .. ' + p.fim.toDateString());
+    });
 })();
 
 console.log('\n5. Os outros parâmetros também são conferidos');
@@ -374,11 +394,13 @@ console.log('\n6. Apagar período apaga o intervalo — e só ele');
     l[1] = placa; l[2] = 'Pneus'; l[4] = 100; l[10] = id;
     return l;
   }
-  // Período aberto: 26/10 a 25/11. Dentro: 01/11 e 20/11. Fora: 30/11.
+  // V5.0, mês civil: o período aberto é 01/11 a 30/11. Dentro: 01/11 e 20/11.
+  // Fora: 05/12 — o 30/11 que servia de "fora" no calendário antigo agora é o
+  // ÚLTIMO dia de dentro, e a prova passaria a medir o contrário do que diz.
   lanc.dados.push(linha(1, 'AAA 0001', 'LAN-DENTRO-1'));
   lanc.dados.push(linha(20, 'AAA 0001', 'LAN-DENTRO-2'));
   const fora = new Array(lanc.maxCols).fill('');
-  fora[0] = d(2026, 11, 30); fora[1] = 'AAA 0001'; fora[2] = 'Pneus'; fora[4] = 100;
+  fora[0] = d(2026, 12, 5); fora[1] = 'AAA 0001'; fora[2] = 'Pneus'; fora[4] = 100;
   fora[10] = 'LAN-FORA';
   lanc.dados.push(fora);
   // Uma linha com data inválida: a limitação conhecida, provada em vez de suposta.
@@ -386,7 +408,7 @@ console.log('\n6. Apagar período apaga o intervalo — e só ele');
   semData[1] = 'AAA 0001'; semData[2] = 'Pneus'; semData[4] = 100; semData[10] = 'LAN-SEM-DATA';
   lanc.dados.push(semData);
   odo.dados.push([d(2026, 11, 2), 'AAA 0001', 1000]);
-  odo.dados.push([d(2026, 11, 30), 'AAA 0001', 2000]);
+  odo.dados.push([d(2026, 12, 5), 'AAA 0001', 2000]);
   vm.runInContext('invalidarCacheLancamentos_(); invalidarCacheOdometro_();', ctx);
 
   ctx.apagarPeriodo_(ctx.periodoDoMes_('2026-11'));
@@ -404,54 +426,23 @@ console.log('\n6. Apagar período apaga o intervalo — e só ele');
     ' — ela sobrevive à reimportação e vira lançamento órfão; está no ANALISE_TECNICA');
 })();
 
-console.log('\n6b. Mudar o corte avisa o que acontece com mês já fechado');
-// Mudar o dia de corte reescreve a competência de TODA a base, inclusive a de
-// meses já fechados com hash de integridade. Não é proibido — o usuário trocou
-// para mês civil de propósito. O que não pode é acontecer em silêncio: a
-// Auditoria aponta a divergência depois, e três meses adiante ninguém lembra
-// por quê.
+console.log('\n6b. O impacto do corte saiu junto com o corte');
+// Até a V4.53 havia impactoDoCorteNosFechados_, que media quantos lançamentos
+// mudariam de competência ao trocar o dia de corte, e avisava quais meses
+// FECHADOS deixariam de bater. Com o período fixo em mês civil, trocar o corte
+// deixou de existir — e código morto que descreve um recurso extinto é pior
+// que nenhum comentário: ele faz o próximo leitor procurar uma tela que não há.
 (function () {
-  const lanc = abas['Lançamentos'];
-  lanc.dados.length = 1;
-  function linha(dia, mes, id) {
-    const l = new Array(lanc.maxCols).fill('');
-    l[0] = d(2026, mes, dia); l[1] = 'AAA 0001'; l[2] = 'Pneus'; l[4] = 100; l[10] = id;
-    return l;
-  }
-  // Com corte 25: 28/10 e 30/10 são competência 2026-11. Com mês civil: 2026-10.
-  lanc.dados.push(linha(28, 10, 'LAN-A'));
-  lanc.dados.push(linha(30, 10, 'LAN-B'));
-  lanc.dados.push(linha(10, 11, 'LAN-C'));   // novembro nos dois critérios
-  // O caso que SAI de um mês fechado: com corte 25, 26/09 é competência
-  // 2026-10 (fechada); com mês civil, volta para setembro. Foi o que aconteceu
-  // de verdade na planilha do usuário — 89 lançamentos, R$ 100 mil.
-  lanc.dados.push(linha(26, 9, 'LAN-D'));
-  vm.runInContext('invalidarCacheLancamentos_(); CORTE_COMPETENCIA_EXEC_ = null;', ctx);
-  novaAba('Histórico', ['Período', 'Total', 'Qtd', 'Hash', 'Em', 'Quem'], [['2026-10', 1, 1, 'h', '', '']]);
-  const imp = ctx.impactoDoCorteNosFechados_(31);
-  ok('conta os lançamentos que trocam de competência', imp.movidos === 3,
-    JSON.stringify(imp) + ' — 28/10 e 30/10 entram em outubro; 26/09 SAI dele');
-  ok('acusa tanto quem entra quanto quem SAI do mês fechado',
-    imp.fechadosAfetados[0].lancamentos === 3, JSON.stringify(imp.fechadosAfetados) +
-    ' — olhar só um lado deixaria passar o lançamento que o fechado perde');
-  ok('e aponta o mês FECHADO afetado',
-    imp.fechadosAfetados.length === 1 && imp.fechadosAfetados[0].mes === '2026-10',
-    JSON.stringify(imp.fechadosAfetados));
-  const texto = ctx.textoImpactoDoCorte_(imp);
-  ok('o aviso cita o mês e fala do hash',
-    /2026-10/.test(texto) && /hash de integridade/.test(texto), texto);
-  ok('e diz o que fazer para alinhar', /reabra e feche/i.test(texto), texto);
-  const semFechado = ctx.textoImpactoDoCorte_({ movidos: 0, fechadosAfetados: [] });
-  ok('sem nada para avisar, não enche a mensagem', semFechado === '', JSON.stringify(semFechado));
-  // E o caminho inteiro: o aviso chega na resposta de quem trocou o corte.
-  ctx.__efeitos = [];
-  const r = salvar('DIA_FIM_PERIODO', 31);
-  ok('trocar para mês civil é aceito', r.ok === true, r.mensagem);
-  ok('e a resposta carrega o aviso do mês fechado',
-    /JÁ FECHADA/.test(String(r.mensagem)) && /2026-10/.test(String(r.mensagem)),
-    r.mensagem);
-  ctx.__param.DIA_FIM_PERIODO = 25;
-  vm.runInContext('CORTE_COMPETENCIA_EXEC_ = null;', ctx);
+  const fonte = fs.readFileSync('Codigo.gs', 'utf8');
+  ['impactoDoCorteNosFechados_', 'textoImpactoDoCorte_', 'recalcularCompetencia']
+    .forEach(function (n) {
+      ok(n + ' não existe mais', fonte.indexOf(n) === -1,
+        'sobrou referência a um caminho que não pode mais ser percorrido');
+    });
+  ok('e o período livre também não voltou',
+    fonte.indexOf('periodoLivreAtivo_') === -1 && fonte.indexOf('PERIODO_LIVRE') === -1,
+    'datas livres contradizem um período fixo; os dois juntos dariam dois donos ' +
+    'para a mesma pergunta');
 })();
 
 console.log('\n6c. As células de parâmetro não são data');
@@ -570,21 +561,14 @@ const fonte = fs.readFileSync(arquivo, 'utf8');
   ok('só parâmetro do catálogo pode ser gravado',
     /const permitidos = PARAMETROS_PADRAO\.map[\s\S]{0,160}Parâmetro desconhecido/.test(fonte),
     'sem a lista, qualquer nome entraria na aba Parâmetros e ninguém saberia de onde veio');
-  ok('mudar o corte reescreve a competência ANTES dos relatórios', (function () {
-    const corpo = fonte.slice(fonte.indexOf('function webSalvarParametro'),
-      fonte.indexOf('function webFornecedores'));
-    // CHAMADA, não menção: o comentário logo acima cita
-    // `reconstruirRelatorios_()` para explicar por que ele não basta, e
-    // procurar o texto cru encontrava o comentário — a prova mediria a
-    // documentação em vez da ordem de execução.
-    function posicaoDaChamada(nome) {
-      const m = new RegExp('^\\s*' + nome + '\\(\\);', 'm').exec(corpo);
-      return m ? m.index : -1;
-    }
-    const fmt = posicaoDaChamada('formatarLancamentos_');
-    const rel = posicaoDaChamada('reconstruirRelatorios_');
-    return fmt > 0 && rel > 0 && fmt < rel;
-  })(), 'na ordem inversa, os relatórios saem com o corte velho');
+  // A ordem "formatarLancamentos_ antes de reconstruirRelatorios_" guardava a
+  // troca do corte, que não existe mais. O que ficou no lugar é mais forte:
+  // nenhum caminho reescreve a competência da base, porque ela não muda.
+  ok('nenhum parâmetro reescreve a competência da base inteira',
+    fonte.indexOf('formatarLancamentos_();') === -1 ||
+    !/function webSalvarParametro[\s\S]{0,4000}formatarLancamentos_\(\);/.test(fonte),
+    'reescrever a competência era a operação mais cara e mais arriscada do ' +
+    'sistema; com o período fixo ela deixou de ter motivo')
   ok('apagar período apaga Lançamentos E Odômetro',
     /\[ABAS\.LANCAMENTOS, ABAS\.ODOMETRO\]\.forEach/.test(fonte),
     'apagar só um lado deixaria KM de um mês que não tem mais lançamento');

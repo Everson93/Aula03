@@ -5886,6 +5886,111 @@ e o código fica pelo que documenta.
 
 **Não precisa** rodar "Instalar / atualizar sistema".
 
+## V5.0.0 — a unificação
+
+Duas linhas andaram em paralelo por um mês. A do usuário (mês civil fixo,
+pedágio, manutenção preventiva, Loja 01 liberada) e a minha (paletes como driver
+do rateio, documento de fechamento de mês anterior). Esta versão junta as duas e
+conserta o que a separação quebrou.
+
+**Base: a dele.** É a que roda. As minhas duas funcionalidades foram portadas
+para dentro dela, não o contrário.
+
+### O que a separação tinha quebrado
+
+- **A tela de paletes existia sem servidor.** 1.072 linhas de interface
+  chamando seis funções `webPaletes*` que não existiam — o front veio da minha
+  linha, o back ficou para trás. Primeiro clique: erro.
+- **A tela de preventiva nunca carregava.** 304 linhas, duas telas inteiras
+  (`telaPreventiva` e `telaArquivo`), e **um `include` faltando** no App.html.
+- **`paletes` e `arquivo` fora de `TELAS_WEB`**, com entrada no menu.
+
+### O que ninguém veria
+
+**As abas da preventiva não existiam para o sistema.** Eram criadas por fora,
+na primeira vez que alguém abria a tela. Consequência concreta: *Zerar sistema*
+não as limpava, e a base zerada voltava com o histórico de manutenção antigo.
+Também ficavam fora da proteção por perfil, da validação de backup e da
+invalidação de cache.
+
+Agora estão registradas nos dez pontos, com uma distinção que a regra estática
+passou a guardar: **manutenção realizada é movimento** (sai com os lançamentos);
+**o plano é política** (de quantos em quantos km se troca o óleo) e só sai no
+apagamento completo. Apagar o plano a cada limpeza seria perder trabalho que não
+tem nada a ver com o mês.
+
+**O alerta diário mandava e-mail quando ele próprio falhava.** O `catch` por
+bloco está certo — um bloco quebrado não pode derrubar o alerta inteiro. O
+problema era o item de erro entrar no `total`, e é o `total` que decide se o
+e-mail sai. Uma falha interna virava e-mail diário para a lista toda, com uma
+frase que ninguém consegue resolver. O alerta que chora todo dia deixa de ser
+lido, e aí o aviso de verdade passa junto. Agora a falha é diagnóstico: aparece
+no e-mail quando há um, fica fora da contagem, e vai para o Log.
+
+### O harness estava cego, e de um jeito perigoso
+
+Dividir o `App.html` em doze partes é bom para manter. Mas as regras estáticas
+liam `App.html`, que virou uma casca de 89 linhas. A maioria falhava alto —
+chato, mas seguro. Uma passava:
+
+```
+conferir_callbacks.js   contra a casca: "TODOS OS CALLBACKS RESOLVEM"
+conferir_callbacks.js   contra o efetivo: "6 SEM FUNÇÃO"
+```
+
+Era ela que deveria ter pegado as seis funções ausentes de paletes, e ela
+aprovou — porque a casca não tem nenhuma chamada para conferir. Zero FALHA
+parecendo aprovação é o pior desfecho que uma suíte pode ter.
+
+`app_efetivo.js` monta a página como o servidor monta, na hora, e as 18 suítes
+que liam o App passaram a usá-lo. Mais `partesOrfas()`, que acusa a parte que
+existe e não é incluída — a regra que teria achado a preventiva desligada em
+um segundo.
+
+### Regras que prendiam a grafia em vez da propriedade
+
+Três reprovaram em código **correto**, e a saída fácil em todas seria apagá-las:
+
+- a do preço do litro prendia uma linha literal. A conta cresceu para tratar a
+  carga de abertura e a regra reprovou. O certo não era afrouxá-la: era criar o
+  dono único que ela presumia existir (`precoLitroDaCarga_`) e conferir isso.
+- a do desempenho acusava `recalcularAbastecimentosInternos_ -> estadoTanque_`
+  por uma **menção em comentário**. Mesma armadilha da V4.41. Agora a regra tira
+  comentário antes de procurar chamada, e tem prova disso.
+- a do documento do fechamento prendia o literal `''` da competência.
+
+### O que era decisão dele, e eu confirmei antes de mexer
+
+A **Loja 01 passou a poder abastecer**. Ia marcar como erro de digitação
+(`>= 1` virou `>= 2`), até achar `liberarCombustivelLoja01_` — migração
+completa, com trava por `DocumentProperties`. Foi decisão. A suíte é que estava
+desatualizada; agora prova o padrão novo **e** a migração.
+
+O **mês civil** está completo e coerente: `diaCortePeriodo_` devolve a
+constante, os dois parâmetros são recusados com a regra escrita, e o Instalar
+**força** 31 na célula — sem isso a aba Parâmetros mostraria um corte que o
+sistema não obedece mais. Com o corte fixo, `impactoDoCorteNosFechados_`,
+`textoImpactoDoCorte_` e o ramo `recalcularCompetencia` ficaram inalcançáveis e
+saíram: código morto que descreve um recurso extinto faz o próximo leitor
+procurar uma tela que não existe.
+
+### As duas funcionalidades dele não tinham uma prova sequer
+
+`conferir_pedagio.js` (49) e `conferir_preventiva.js` (32). O cálculo da
+preventiva é **função pura** — recebe veículos, plano, feitas, km e hoje — e é
+isso que o torna testável; há regra estática para que continue assim.
+
+Um mutante sobreviveu e virou prova melhor: a regra "categoria vence TODAS" só
+se distingue de "fica a última" quando a específica vem **antes** da genérica.
+Com a ordem do meu fixture, os dois códigos davam o mesmo resultado.
+
+### Números
+
+55 suítes, 2.415 provas, zero falhas. 17 mutantes mortos.
+
+**Precisa rodar "Instalar / atualizar sistema"**: abas novas (Paletes Mensal,
+Plano de Manutenção, Manutenções Realizadas) e colunas novas.
+
 # Pendente
 
 - **IPVA contado duas vezes no Resumo.** O usuário confirmou em 30/10/2026

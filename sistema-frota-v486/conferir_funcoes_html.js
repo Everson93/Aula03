@@ -103,7 +103,12 @@ function dentroDeScript(faixas, posicao) {
 }
 
 function conferir(arquivo) {
-  const codigo = fs.readFileSync(arquivo, 'utf8');
+  // App.html é só a casca: o conteúdo mora nas partes que o include() junta.
+  // Ler a casca daria "0 funções definidas" e a regra aprovaria o arquivo
+  // inteiro sem olhar uma linha de código.
+  const codigo = arquivo === 'App.html'
+    ? require('./app_efetivo')()
+    : fs.readFileSync(arquivo, 'utf8');
   const faixas = faixasDeScript(codigo);
 
   const definidas = new Set();
@@ -162,6 +167,29 @@ function conferir(arquivo) {
     '\n        -> ReferenceError derruba a tela inteira, sem mensagem útil');
 });
 
+console.log('\nNenhuma parte do App fica de fora do include');
+// O App foi dividido em partes que o include() junta. Uma parte que existe no
+// projeto e NAO e incluida nunca chega ao navegador: a tela dela simplesmente
+// nao abre, e o menu aponta para uma funcao que nao existe.
+//
+// Foi o que aconteceu com app_js_preventiva: 304 linhas, duas telas inteiras,
+// um `include` faltando. Nada acusava — porque, do ponto de vista de quem le a
+// casca, o arquivo nem existe.
+(function () {
+  const orfas = require('./app_efetivo').partesOrfas();
+  ok('toda parte do App é incluída', orfas.length === 0,
+    'fora do include: ' + orfas.join(', ') +
+    '\n        -> o arquivo existe, o código está escrito, e nunca carrega');
+  // E o contrário: include apontando para arquivo que não existe derruba a
+  // página inteira no Apps Script, com erro de servidor e tela branca.
+  let erro = '';
+  try {
+    require('./app_efetivo')(require('os').tmpdir());
+  } catch (e) { erro = e.message; }
+  ok('e o montador reclama de include sem arquivo', /include\(\) sem arquivo|ENOENT/.test(erro),
+    erro || 'montou um App pela metade em silêncio');
+})();
+
 console.log('\nA regra pega os dois formatos de nome');
 // Sem estas duas provas, o crivo de minúsculo poderia parar de funcionar e
 // ninguém saberia: ele só se manifesta quando há defeito.
@@ -183,7 +211,7 @@ console.log('\nA regra pega os dois formatos de nome');
 })();
 
 console.log('\nAs funções que o defeito apagou');
-const app = fs.readFileSync('App.html', 'utf8');
+const app = require('./app_efetivo')();
 ['blocoCorrecao', 'blocoAcao', 'rodarAcaoPendencia', 'corrigirPendencia',
  'renderPendencias', 'salvarPendencia'].forEach(function (f) {
   ok(f + ' existe', app.indexOf('function ' + f + '(') !== -1);

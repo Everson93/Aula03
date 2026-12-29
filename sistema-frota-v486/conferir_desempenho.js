@@ -71,8 +71,15 @@ nomes.forEach(function (n) {
     // é uma chamada só, não uma por volta. Começar o corpo depois dela.
     const cabeca = corpo[i];
     const posAbre = cabeca.indexOf('{');
-    const dentro = [posAbre === -1 ? '' : cabeca.slice(posAbre)]
+    const dentroBruto = [posAbre === -1 ? '' : cabeca.slice(posAbre)]
       .concat(corpo.slice(i + 1, fim + 1)).join('\n');
+    // COMENTÁRIO NÃO É CHAMADA. "Mesma regra de `estadoTanque_`" acusava um
+    // laço quadrático que não existe, e a saída fácil seria pôr a função na
+    // lista de aceitas — escondendo, junto, o dia em que a chamada aparecer de
+    // verdade. É a mesma armadilha que já pegou a regra do reconstruirRelatorios_.
+    const dentro = dentroBruto
+      .replace(/\/\*[\s\S]*?\*\//g, ' ')
+      .replace(/(^|[^:])\/\/[^\n]*/g, '$1');
 
     // (a) escrita de planilha dentro de laco — o matador classico do Apps Script
     const esc = /\.(setValue|setValues|setNumberFormat|setBackground|setFontWeight|clearContent|setFormula)\s*\(/.exec(dentro);
@@ -125,6 +132,10 @@ const ACEITAS = {
     'idem',
   'finalizarCorrecaoBomba_ -> estadoTanque_':
     'idem',
+  'previaArquivamento_ -> estadoTanque_':
+    'o laço é sobre os PRODUTOS do tanque (diesel, arla, gasolina: dois ou ' +
+    'três), não sobre lançamentos. Indexar isso trocaria uma varredura barata ' +
+    'por um índice que precisaria ser invalidado.',
   'excluirVeiculo_ -> excluirLancamento_':
     'CONHECIDO E NÃO RESOLVIDO: apaga um lançamento por vez, cada um com ' +
     'leitura e remoção de linha. Veículo com histórico longo demora. Está na ' +
@@ -139,7 +150,12 @@ const ACEITAS = {
 // aferições), não sobre linhas. Cada bloco é um intervalo próprio, de forma
 // diferente e não contíguo — não há como juntar os blocos numa escrita só, e
 // as linhas DENTRO de cada bloco já saem num `setValues` único.
-const ESCRITA_ACEITA = /^(montar|formatar|gravarParam_|gravarHistorico_|escreverRelatorioNaAba_|escreverCabecalhoRelatorio_|arquivarExcedenteLog_|corrigirCelulasComErroVeiculos_|atualizarResumoSemLock_|zerarSistema_|restaurarDadosDeBackupSemLock_|removerLinhaLancamento_|webExcluirCargaBomba|repararLancamentosDeslocados_|webCorrigirPendencia)/;
+//
+// `reescreverFaixa_` e `garantirAbasPreventiva_` entraram pelo mesmo motivo de
+// `escreverRelatorioNaAba_`: o laço é sobre BLOCOS DE COLUNA e sobre ABAS, não
+// sobre linhas. Cada volta escreve um intervalo inteiro de uma vez; juntar as
+// voltas exigiria um intervalo que não é contíguo.
+const ESCRITA_ACEITA = /^(montar|formatar|gravarParam_|gravarHistorico_|escreverRelatorioNaAba_|escreverCabecalhoRelatorio_|arquivarExcedenteLog_|corrigirCelulasComErroVeiculos_|atualizarResumoSemLock_|zerarSistema_|restaurarDadosDeBackupSemLock_|removerLinhaLancamento_|webExcluirCargaBomba|repararLancamentosDeslocados_|webCorrigirPendencia|reescreverFaixa_|garantirAbasPreventiva_)/;
 
 let provas = 0, falhas = 0;
 function ok(nome, cond, detalhe) {
@@ -148,6 +164,27 @@ function ok(nome, cond, detalhe) {
   falhas++;
   console.log('  FALHA ' + nome + (detalhe ? '\n        ' + detalhe : ''));
 }
+
+console.log('\n0. A regra lê código, não comentário');
+(function () {
+  const fake = [
+    'function f_() {',
+    '  lista.forEach(function (x) {',
+    '    // Mesma regra de estadoTanque_(p, d): só um comentário.',
+    '    usar(x);',
+    '  });',
+    '}',
+  ].join('\n');
+  const semComentario = fake
+    .replace(/\/\*[\s\S]*?\*\//g, ' ')
+    .replace(/(^|[^:])\/\/[^\n]*/g, '$1');
+  ok('menção em comentário não vira chamada',
+    !/estadoTanque_\s*\(/.test(semComentario),
+    'acusar um laço que não existe empurra a função para a lista de aceitas, ' +
+    'e com ela some o dia em que a chamada aparecer de verdade');
+  ok('e a chamada de verdade continua sendo vista',
+    /usar\s*\(/.test(semComentario));
+})();
 
 console.log('\n1. Nenhuma varredura NOVA dentro de laço');
 const novas = [];

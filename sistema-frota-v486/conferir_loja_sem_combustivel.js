@@ -156,7 +156,10 @@ function montar(colunas) {
 console.log('\n1. Quem nasce bloqueado, lido do número e não do texto');
 // "Loja 01", "LOJA 1 — Tubarão" e "01" são a mesma loja escrita de três
 // jeitos: comparar texto erraria nos três.
-[['Loja 01', true], ['LOJA 1 - Tubarão', true], ['01', true], ['Loja 19', true],
+// V5.0: a Loja 01 passou a PODER abastecer — decisão do usuário, com migração
+// própria (liberarCombustivelLoja01_). As demais lojas e os CB seguem iguais.
+// A faixa começa em 2, e é só isso que mudou.
+[['Loja 01', false], ['LOJA 1 - Tubarão', false], ['01', false], ['Loja 02', true], ['Loja 19', true],
  ['loja 9', true], ['CB01', true], ['CB 10', true], ['Cb05', true],
  ['Loja 20', false], ['LOJA 21', false], ['CB11', false], ['CB 0', false],
  ['DEPÓSITO', false], ['ADM Central', false], ['Loja Matriz', false],
@@ -164,6 +167,27 @@ console.log('\n1. Quem nasce bloqueado, lido do número e não do texto');
   ok('"' + par[0] + '" ' + (par[1] ? 'nasce sem combustível' : 'nasce normal'),
     ctx.centroSemCombustivelPorPadrao_(par[0]) === par[1]);
 });
+
+console.log('\n1b. A migração da Loja 01');
+// Mudar o padrão não basta: a planilha em uso já tem a Loja 01 gravada como
+// NAO, e ela continuaria bloqueada para sempre. A migração conserta o que já
+// está lá — uma vez só, e sem apagar quem já estava liberado à mão.
+(function () {
+  const fonte = fs.readFileSync('Codigo.gs', 'utf8');
+  ok('existe a migração', /function liberarCombustivelLoja01_/.test(fonte));
+  ok('e ela roda uma vez só',
+    /liberarCombustivelLoja01_[\s\S]{0,400}getProperty\(PROP_LOJA01_LIBERADA_\)/.test(fonte),
+    'sem a trava, toda instalação reescreveria o que o usuário tivesse mudado depois');
+  ok('grava a coluna inteira numa escrita só',
+    /function liberarCombustivelLoja01_[\s\S]{0,1200}getRange\(2, COL_CENTRO\.COMBUSTIVEL, n, 1\)\.setValues/.test(fonte),
+    'célula a célula é o custo mais caro do Apps Script');
+  ok('e invalida o cache depois de gravar',
+    /function liberarCombustivelLoja01_[\s\S]{0,1400}CENTROS_COMBUSTIVEL_EXEC_ = null/.test(fonte));
+  ok('o padrão e a migração concordam sobre quem é a Loja 01',
+    /function ehLoja01_/.test(fonte) &&
+    ctx.centroSemCombustivelPorPadrao_('Loja 01') === false,
+    'duas definições de "Loja 01" divergiriam na primeira mudança');
+})();
 
 console.log('\n2. Célula vazia é SIM: coluna nova não muda o que já funcionava');
 montar(3);                      // planilha que ainda não rodou o Instalar
@@ -269,7 +293,7 @@ ok('o KM total continua inteiro',
   'R$/km é outra conta: o veículo rodou de verdade');
 
 console.log('\n8. As duas pontas da tela');
-const app = fs.readFileSync('App.html', 'utf8');
+const app = require('./app_efetivo')();
 ok('a tela de lançamento pergunta pela loja ao trocar de veículo',
   /webContextoLancamento\(TOKEN, el\('placa'\)\.value\)/.test(app));
 ok('e tira os tipos de combustível da lista',

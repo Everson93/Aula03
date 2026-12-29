@@ -157,9 +157,18 @@
     });
   }
   function esc(t) {
-    return String(t == null ? '' : t).replace(/[&<>"]/g, function (c) {
-      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c];
+    return String(t == null ? '' : t).replace(/[&<>"']/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
     });
+  }
+  /**
+   * Argumento de texto para um handler inline: onclick="f(' + jsArg(v) + ')".
+   * esc() sozinho NÃO protege aqui: o navegador decodifica as entidades do
+   * atributo antes de rodar o JS, então um apóstrofo no dado fecharia a string.
+   * JSON.stringify gera um literal JS válido e esc() o torna seguro no atributo.
+   */
+  function jsArg(v) {
+    return esc(JSON.stringify(String(v == null ? '' : v)));
   }
 
   google.script.run
@@ -197,8 +206,8 @@
     }).join('');
 
     var relatorios = d.relatorios.map(function (r) {
-      return '<button class="relatorio" onclick="abrir(\'' +
-        esc(r.nome).replace(/'/g, "\\'") + '\')">' +
+      return '<button class="relatorio" onclick="abrir(' +
+        jsArg(r.nome) + ')">' +
         '<div class="nome">' + esc(r.nome) + '</div>' +
         '<div class="desc">' + esc(r.descricao) + '</div></button>';
     }).join('');

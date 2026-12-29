@@ -175,10 +175,19 @@ function corpo(nome) {
 const est = corpo('estadoTanque_');
 const rec = corpo('recalcularAbastecimentosInternos_');
 ok('as duas existem e foram achadas', est.length > 200 && rec.length > 200);
+// A regra prendia a GRAFIA de uma linha. Quando a conta cresceu para tratar a
+// carga de abertura, ela reprovou um código correto — e a saída fácil teria
+// sido apagá-la. O que ela quer guardar é que as duas derivam o preço do MESMO
+// lugar; agora isso é um dono único, e é isso que se confere.
 ok('as duas derivam o preço do mesmo lugar',
-  /precoLitro = precoLitroCarga_\(m\.litros, m\.valor\)/.test(est) &&
-  /precoLitro = precoLitroCarga_\(m\.litros, m\.valor\)/.test(rec),
+  /precoLitro = precoLitroDaCarga_\(m, alvo, precoLitro\);/.test(est) &&
+  /precoLitro = precoLitroDaCarga_\(m, alvo, precoLitro\);/.test(rec),
   'duas divisões escritas à mão são duas chances de uma arredondar diferente');
+ok('e esse dono existe uma vez só',
+  (fonte.match(/function precoLitroDaCarga_/g) || []).length === 1);
+ok('a conta não está mais escrita à mão em lugar nenhum',
+  (fonte.match(/precoAberturaTanque_\(alvo\) \|\| precoLitroCarga_/g) || []).length === 1,
+  'uma segunda cópia é uma segunda chance de divergir');
 ok('o recálculo valoriza pelo preço, não pela média',
   /const novo = Math\.round\(m\.litros \* precoLitro \* 100\) \/ 100/.test(rec),
   'se revalorizasse pela média, o valor gravado mudaria sozinho na próxima carga');

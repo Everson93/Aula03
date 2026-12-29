@@ -1,11 +1,7 @@
 /**
  * SISTEMA DE CONTROLE DE CUSTOS DE FROTA
- * =======================================
  * ARQUIVO GERADO - nao edite aqui.
- * Fonte: apps-script/*.gs  |  Regerar: python3 scripts/gerar_script_unico.py
- *
- * Cole este arquivo como "Codigo.gs" e o Lancamento.html como arquivo HTML.
- * Depois recarregue a planilha e use o menu "Sistema de Frota".
+ * Fonte: src/servidor/*.js  |  Regerar: npm run gerar:unico
  */
 
 
@@ -48,10 +44,13 @@ const ABAS = {
   // do arquivo mensal do contabil, por competencia, e nao mais so do campo
   // fixo do cadastro. Ver COL_DM e analisarImportacaoDepreciacao_.
   DEPRECIACAO_MENSAL: 'Depreciação Mensal',
-  // V4.51: paletes enviados a cada loja na competencia. E o DRIVER do rateio
-  // do deposito: antes o percentual era digitado a mao e herdado do mes
-  // anterior para sempre. Ver percentuaisDePaletes_.
+  // V5.0: paletes enviados a cada loja na competencia. E o DRIVER do rateio do
+  // deposito: antes o percentual era digitado a mao. Ver percentuaisDePaletes_.
   PALETES_MENSAL: 'Paletes Mensal',
+  // Manutenção preventiva (20_Preventiva): o plano por categoria e o registro
+  // do que foi feito. O vencimento é calculado, não guardado.
+  PLANO_MANUTENCAO: 'Plano de Manutenção',
+  MANUTENCOES_REALIZADAS: 'Manutenções Realizadas',
 };
 
 /** Tipos de despesa aceitos no lancamento (ordem = ordem do dropdown). */
@@ -91,7 +90,8 @@ const TIPOS_DESPESA = [
  * oferece — duas pontas do mesmo contrato, e e por confundi-las que este
  * projeto ja quebrou seis vezes. Ver conferir_tipos_despesa.js.
  */
-const TIPOS_GERADOS_PELO_SISTEMA_ = ['Depreciação'];
+// Pedágio entra pela fatura (importador), não pelo formulário.
+const TIPOS_GERADOS_PELO_SISTEMA_ = ['Depreciação', 'Diaria/Pedagio'];
 
 const TIPOS_DESPESA_MANUAL = TIPOS_DESPESA.filter(function (t) {
   return TIPOS_GERADOS_PELO_SISTEMA_.indexOf(t) === -1;
@@ -427,6 +427,17 @@ const NATUREZAS_OFICINA = [
   'Outros',
 ];
 
+/**
+ * Pneu novo ou recapado. Vai na MESMA coluna da natureza da oficina: no tipo
+ * Pneus ela estava sempre vazia, e uma coluna nova mexeria no layout da base
+ * inteira (fórmula do PERIODO, arquivamento, exportações).
+ */
+const NATUREZAS_PNEU = ['Pneu novo', 'Pneu recapado'];
+
+/** Tudo que a coluna Natureza aceita na planilha. */
+const NATUREZAS_VALIDAS_LANCAMENTO_ = NATUREZAS_OFICINA
+  .concat([NATUREZA_OFICINA_LEGADO_]).concat(NATUREZAS_PNEU);
+
 const CORES = {
   // Tema institucional Grupo Giassi.
   // Manual oficial: Laranja Pantone 158C + Preto Pantone Black C.
@@ -460,15 +471,15 @@ const TELAS_POR_PERFIL = {
   // Carga na bomba e operacao do dia a dia; cadastro de fornecedor e administrativo,
   // porque criar fornecedor solto derrubaria a consistencia do relatorio por fornecedor.
   // Orcamento entra como LEITURA: a gravacao e barrada no servidor (ADMIN).
-  CONSULTA: ['inicio', 'consulta', 'relatorios', 'resumo', 'rateio', 'orcamento',
+  CONSULTA: ['inicio', 'consulta', 'preventiva', 'relatorios', 'resumo', 'rateio', 'orcamento',
     'veiculos', 'centros', 'fornecedores'],
-  OPERADOR: ['inicio', 'lancar', 'lancamentos', 'bomba', 'consulta',
+  OPERADOR: ['inicio', 'lancar', 'lancamentos', 'bomba', 'consulta', 'preventiva',
     'relatorios', 'resumo', 'rateio', 'orcamento',
     'veiculos', 'centros', 'fornecedores', 'pendencias'],
-  ADMIN: ['inicio', 'lancar', 'lancamentos', 'bomba', 'consulta',
+  ADMIN: ['inicio', 'lancar', 'lancamentos', 'bomba', 'consulta', 'preventiva',
     'relatorios', 'resumo', 'rateio', 'orcamento',
-    'veiculos', 'fornecedores', 'centros', 'pendencias', 'depreciacao', 'paletes', 'ipva', 'fechamento',
-    'saude', 'config', 'usuarios', 'log'],
+    'veiculos', 'fornecedores', 'centros', 'pendencias', 'depreciacao', 'paletes', 'pedagio',
+    'ipva', 'fechamento', 'arquivo', 'saude', 'config', 'usuarios', 'log'],
 };
 
 /** Colunas da aba Lançamentos (1-indexado). */
@@ -630,8 +641,8 @@ const PARAMETROS_PADRAO = [
   ['MES_REFERENCIA', '2026-07', 'Período aberto, no formato AAAA-MM'],
   ['EMPRESA', 'GIASSI & CIA. LTDA.', 'Nome exibido no cabeçalho dos relatórios'],
   ['CUSTO_HORA_MOTORISTA', 12.65, 'R$/hora usado no custo por motorista'],
-  ['DIA_INICIO_PERIODO', 26, 'Dia de abertura do período (mês anterior)'],
-  ['DIA_FIM_PERIODO', 25, 'Dia de fechamento do período (mês de referência)'],
+  ['DIA_INICIO_PERIODO', 1, 'Período = mês civil: começa no dia 1 (fixo)'],
+  ['DIA_FIM_PERIODO', 31, 'Período = mês civil: termina no último dia do mês (fixo)'],
   ['BASE_RATEIO', 'DEPÓSITO,EMPILHADEIRAS', 'Centros cujo custo é rateado para as filiais'],
   ['DOMINIOS_LOGIN', 'giassi.com.br', 'Domínios corporativos permitidos no login, separados por vírgula'],
   ['EMAIL_ALERTAS', '', 'E-mails que recebem o alerta diário, separados por vírgula (vazio desliga)'],
@@ -652,6 +663,9 @@ const PARAMETROS_PADRAO = [
     'Carreta Frigorifica | ' +
     'Apoio: Carro, Moto, Leve | Operação interna: Empilhadeira/Paleteira, Maquina',
     'Grupos de frota para os indicadores. Formato: Nome: categoria, categoria | Nome: ...'],
+  ['SEM_KM', 'Carreta',
+    'Veículos sem KM: termos separados por vírgula. Vale se a categoria CONTÉM o termo ' +
+    'ou se a descrição COMEÇA com ele. Esses veículos não pedem leitura de KM'],
 ];
 
 /**
@@ -686,7 +700,7 @@ const BLOQUEIO_LOGIN_SEGUNDOS_ = 600;
 const PREFIXO_FALHA_LOGIN_ = 'LOGIN_FAIL_V46_';
 
 /** Blindagem operacional V4: saúde, autorreparo e backups sem abrir o editor. */
-const VERSAO_SISTEMA = '4.53.0';
+const VERSAO_SISTEMA = '5.0.0';
 const PASTA_BACKUPS_SISTEMA_ = 'Backups Sistema Frota';
 const PREFIXO_BACKUP_SISTEMA_ = 'Sistema_Frota_BACKUP_';
 const MAX_BACKUPS_SISTEMA_ = 30;
@@ -716,7 +730,8 @@ let VEICULOS_EXEC_CACHE_ = null;
 let CENTROS_EXEC_CACHE_ = null;
 
 // Caches entre execuções do Web App. Evitam abrir a planilha em todo refresh.
-const CACHE_BOOTSTRAP_META_ = 'BOOTSTRAP_META_V47';
+// V48: chave trocada para descartar o pacote que ainda guardava o período 02/12.
+const CACHE_BOOTSTRAP_META_ = 'BOOTSTRAP_META_V48';
 // TTLs alongados na V4.8.7 junto com o gatilho de aquecimento: sem quem reaqueca,
 // TTL longo so adia o erro de cache; COM o gatilho de 5 min, ele garante que a
 // entrada nunca vence entre uma passagem e outra.
@@ -1031,22 +1046,12 @@ function normalizarMesReferencia_(mesRef) {
  * corte >= 28 significa MÊS CIVIL (dia 1 ao último dia do mês de referência).
  * Sem isso, um corte de 29 ou 30 pediria um dia que fevereiro não tem.
  */
-const DIA_CORTE_PADRAO_ = 25;
+// Regra fixa: o período é sempre o mês civil (dia 1 ao último dia do mês).
+const DIA_CORTE_PADRAO_ = 31;
 const DIA_CORTE_MES_CIVIL_ = 28;
 
 function diaCortePeriodo_() {
-  let corte;
-  try {
-    corte = Number(param_('DIA_FIM_PERIODO'));
-  } catch (e) {
-    // Durante a instalação a aba Parâmetros pode ainda não existir.
-    corte = DIA_CORTE_PADRAO_;
-  }
-  if (!isFinite(corte)) corte = DIA_CORTE_PADRAO_;
-  corte = Math.floor(corte);
-  if (corte < 1) corte = 1;
-  if (corte > 31) corte = 31;
-  return corte;
+  return DIA_CORTE_PADRAO_;
 }
 
 function ehMesCivil_(corte) {
@@ -1059,61 +1064,8 @@ function diaInicioPeriodo_() {
   return ehMesCivil_(corte) ? 1 : corte + 1;
 }
 
-/**
- * Quais competencias JA FECHADAS mudam de composicao se o dia de corte mudar.
- *
- * Mudar o corte reescreve a competencia de toda a base — inclusive a de meses
- * que ja foram fechados, com hash de integridade gravado. Nao e proibido, e as
- * vezes e exatamente o que se quer (o usuario trocou para mes civil, dia 1 ao
- * ultimo dia). O que nao pode e acontecer em silencio: a Auditoria vai apontar
- * divergencia de hash depois, e tres meses adiante ninguem lembra por que.
- *
- * Mede antes de mexer: quantos lancamentos trocam de mes, e quais dos meses
- * fechados deixam de bater.
- */
-function impactoDoCorteNosFechados_(corteNovo) {
-  const fechados = {};
-  try {
-    const hist = ss_().getSheetByName(ABAS.HISTORICO);
-    if (hist && hist.getLastRow() >= 2) {
-      hist.getRange(2, 1, hist.getLastRow() - 1, 1).getValues().forEach(function (l) {
-        try { fechados[normalizarMesReferencia_(l[0])] = true; } catch (e) {}
-      });
-    }
-  } catch (e) { return { movidos: 0, fechadosAfetados: [] }; }
-  if (!Object.keys(fechados).length) return { movidos: 0, fechadosAfetados: [] };
-
-  const corteNovoSan = Math.max(1, Math.min(31, Math.floor(Number(corteNovo) || 0)));
-  const civilNovo = corteNovoSan >= DIA_CORTE_MES_CIVIL_;
-  function competenciaCom(data, corte, civil) {
-    let ano = data.getFullYear(), mes = data.getMonth() + 1;
-    if (!civil && data.getDate() > corte) { mes++; if (mes > 12) { mes = 1; ano++; } }
-    return ano + '-' + ('0' + mes).slice(-2);
-  }
-  const mexidos = {};
-  let movidos = 0;
-  lerLancamentos_().forEach(function (l) {
-    const data = l[L_.DATA];
-    if (!ehDataReal_(data)) return;
-    const antes = mesCompetenciaDaData_(data);
-    const depois = competenciaCom(data, corteNovoSan, civilNovo);
-    if (antes === depois) return;
-    movidos++;
-    if (fechados[antes]) mexidos[antes] = (mexidos[antes] || 0) + 1;
-    if (fechados[depois]) mexidos[depois] = (mexidos[depois] || 0) + 1;
-  });
-  return {
-    movidos: movidos,
-    fechadosAfetados: Object.keys(mexidos).sort().map(function (m) {
-      return { mes: m, lancamentos: mexidos[m] };
-    }),
-  };
-}
-
 function periodoDoMes_(mesRef) {
   const normalizado = normalizarMesReferencia_(mesRef);
-  const livre = periodoLivreAtivo_(normalizado);
-  if (livre) return { inicio: livre.inicio, fim: livre.fim, mesRef: normalizado, corte: diaCortePeriodo_(), livre: true };
   const partes = normalizado.split('-');
   const ano = Number(partes[0]);
   const mes = Number(partes[1]);
@@ -1126,111 +1078,17 @@ function periodoDoMes_(mesRef) {
     return { inicio: inicioCivil, fim: fimCivil, mesRef: normalizado, corte: corte };
   }
 
-  const inicio = new Date(ano, mes - 2, corte + 1, 0, 0, 0, 0);
-  const fim = new Date(ano, mes - 1, corte, 23, 59, 59, 999);
+  // Corte limitado ao último dia de cada mês: "dia 31 de novembro" não pode virar
+  // 01/12 (e o início, "dia 32", virar 02/12, bloqueando o dia 1 no calendário).
+  const ultimoAnterior = new Date(ano, mes - 1, 0).getDate();
+  const ultimoAtual = new Date(ano, mes, 0).getDate();
+  const inicio = new Date(ano, mes - 2, Math.min(corte, ultimoAnterior) + 1, 0, 0, 0, 0);
+  const fim = new Date(ano, mes - 1, Math.min(corte, ultimoAtual), 23, 59, 59, 999);
   return { inicio: inicio, fim: fim, mesRef: normalizado, corte: corte };
 }
 
 function periodoAtual_() {
   return periodoDoMes_(param_('MES_REFERENCIA'));
-}
-
-// ----------------------------------------------------- período com datas livres (V4.8)
-/**
- * O ADMIN pode definir a data inicial e a final do período aberto livremente, sem
- * seguir o dia de corte. Fica guardado junto com a competência a que se refere: se a
- * competência mudar (fechamento, reabertura, troca manual), as datas livres deixam de
- * valer sozinhas e o período volta a seguir o dia de corte.
- */
-const PROP_PERIODO_LIVRE_ = 'PERIODO_LIVRE_V48';
-let PERIODO_LIVRE_EXEC_ = undefined;
-
-function lerPeriodoLivre_() {
-  if (PERIODO_LIVRE_EXEC_ !== undefined) return PERIODO_LIVRE_EXEC_;
-  PERIODO_LIVRE_EXEC_ = null;
-  try {
-    const bruto = PropertiesService.getDocumentProperties().getProperty(PROP_PERIODO_LIVRE_);
-    if (bruto) {
-      const o = JSON.parse(bruto);
-      const ini = parseDataIsoEstrita_(o.inicio), fim = parseDataIsoEstrita_(o.fim);
-      if (o.mes && ini && fim) {
-        PERIODO_LIVRE_EXEC_ = {
-          mes: o.mes,
-          inicio: new Date(ini.getFullYear(), ini.getMonth(), ini.getDate(), 0, 0, 0, 0),
-          fim: new Date(fim.getFullYear(), fim.getMonth(), fim.getDate(), 23, 59, 59, 999),
-        };
-      }
-    }
-  } catch (e) { PERIODO_LIVRE_EXEC_ = null; }
-  return PERIODO_LIVRE_EXEC_;
-}
-
-/** Período livre em vigor para a competência informada (ou null). */
-function periodoLivreAtivo_(mesRef) {
-  const livre = lerPeriodoLivre_();
-  return livre && mesRef && livre.mes === mesRef ? livre : null;
-}
-
-function gravarPeriodoLivre_(mes, inicio, fim) {
-  const iso = function (d) { return Utilities.formatDate(d, timezone_(), 'yyyy-MM-dd'); };
-  PropertiesService.getDocumentProperties().setProperty(PROP_PERIODO_LIVRE_,
-    JSON.stringify({ mes: mes, inicio: iso(inicio), fim: iso(fim) }));
-  PERIODO_LIVRE_EXEC_ = undefined;
-  CORTE_COMPETENCIA_EXEC_ = null;
-}
-
-function limparPeriodoLivre_() {
-  PropertiesService.getDocumentProperties().deleteProperty(PROP_PERIODO_LIVRE_);
-  PERIODO_LIVRE_EXEC_ = undefined;
-  CORTE_COMPETENCIA_EXEC_ = null;
-}
-
-/**
- * Define o período aberto com datas livres. A competência (nome do mês nos relatórios)
- * é o mês da data final. Uso interno: quem chama já validou o perfil ADMIN.
- */
-function definirPeriodoLivre_(inicioIso, fimIso) {
-  const ini = parseDataIsoEstrita_(inicioIso);
-  const fim = parseDataIsoEstrita_(fimIso);
-  if (!ini || !fim) return { ok: false, mensagem: 'Informe a data inicial e a data final do período.' };
-  if (ini > fim) return { ok: false, mensagem: 'A data inicial precisa ser anterior (ou igual) à data final.' };
-  const dias = Math.round((fim - ini) / 86400000) + 1;
-  if (dias > 92) return { ok: false, mensagem: 'O período pode ter no máximo 92 dias (3 meses). Foram informados ' + dias + '.' };
-  const mes = Utilities.formatDate(fim, timezone_(), 'yyyy-MM');
-  const anterior = normalizarMesReferencia_(param_('MES_REFERENCIA'));
-  gravarPeriodoLivre_(mes, ini, fim);
-  const contexto = CONTEXTO_SISTEMA_INTERNO_;
-  CONTEXTO_SISTEMA_INTERNO_ = true;
-  try {
-    gravarParam_('MES_REFERENCIA', mes);   // também sincroniza as células do período
-    reconstruirRelatorios_();
-    montarCentralOperacional_();
-  } finally { CONTEXTO_SISTEMA_INTERNO_ = contexto; }
-  invalidarCacheInicio_();
-  const p = periodoAtual_();
-  registrarLog_('Período com datas livres', anterior + ' -> ' + mes + ' • ' + formatarData_(p.inicio) + ' a ' + formatarData_(p.fim));
-  return {
-    ok: true, recarregar: true,
-    mensagem: 'Período aberto: ' + formatarData_(p.inicio) + ' a ' + formatarData_(p.fim) +
-      ' (competência ' + nomeDoMes_(mes) + '). Lançamentos agora aceitam datas nesse intervalo e os relatórios foram recalculados.' +
-      (ss_().getSheetByName('Fechado ' + mes) ? ' Atenção: ' + nomeDoMes_(mes) + ' já tinha sido fechado.' : ''),
-  };
-}
-
-/** Volta o período aberto a seguir o dia de corte (26 a 25, ou o configurado). */
-function voltarPeriodoPadrao_() {
-  limparPeriodoLivre_();
-  const contexto = CONTEXTO_SISTEMA_INTERNO_;
-  CONTEXTO_SISTEMA_INTERNO_ = true;
-  try {
-    aplicarPeriodoNaPlanilha_();
-    reconstruirRelatorios_();
-    montarCentralOperacional_();
-  } finally { CONTEXTO_SISTEMA_INTERNO_ = contexto; }
-  invalidarCacheInicio_();
-  const p = periodoAtual_();
-  registrarLog_('Período padrão restaurado', formatarData_(p.inicio) + ' a ' + formatarData_(p.fim));
-  return { ok: true, recarregar: true, mensagem: 'Período voltou ao padrão: ' + formatarData_(p.inicio) + ' a ' + formatarData_(p.fim) + '.' };
 }
 
 function webPeriodo(token) {
@@ -1239,17 +1097,7 @@ function webPeriodo(token) {
   const p = periodoAtual_();
   const iso = function (d) { return Utilities.formatDate(d, timezone_(), 'yyyy-MM-dd'); };
   return { mes: mes, mesExtenso: nomeDoMes_(mes), inicio: iso(p.inicio), fim: iso(p.fim),
-    livre: !!periodoLivreAtivo_(mes), corte: diaCortePeriodo_() };
-}
-
-function webDefinirPeriodoLivre(token, inicioIso, fimIso) {
-  autorizarContextoWeb_(token, 'ADMIN');
-  return definirPeriodoLivre_(inicioIso, fimIso);
-}
-
-function webVoltarPeriodoPadrao(token) {
-  autorizarContextoWeb_(token, 'ADMIN');
-  return voltarPeriodoPadrao_();
+    fusoScript: Session.getScriptTimeZone(), fusoPlanilha: timezone_() };
 }
 
 /** "2026-07" -> "JULHO/2026" */
@@ -2229,11 +2077,20 @@ LINHAS_MINIMAS[ABAS.ORCAMENTO] = 12000;
 LINHAS_MINIMAS[ABAS.DEPRECIACAO_MENSAL] = 12000;
 CABECALHOS[ABAS.PALETES_MENSAL] = ['Competência', 'Centro de Custo', 'Paletes',
   'Atualizado em', 'Responsável',
-  // V4.52: acrescentadas no FIM, como sempre — nenhuma coluna existente muda de
-  // letra. Paletes (coluna C) continua sendo o TOTAL, que e o driver do rateio.
   'Paletes frota própria', 'Paletes terceiros', 'Viagens', 'KM'];
 LARGURAS[ABAS.PALETES_MENSAL] = [110, 200, 100, 150, 220, 140, 130, 100, 110];
 LINHAS_MINIMAS[ABAS.PALETES_MENSAL] = 12000;
+const CAB_PLANO_MANUT_ = ['Categoria', 'Serviço', 'A cada (km)', 'A cada (meses)', 'Ativo'];
+const CAB_MANUT_FEITAS_ = ['Data', 'Placa', 'Serviço', 'KM', 'Observação', 'Registrado por', 'Registrado em', 'ID'];
+// V5.0: as abas da manutencao preventiva nasciam por fora, criadas na primeira
+// vez que alguem abria a tela. O efeito que ninguem veria: "Zerar sistema" nao
+// as limpava, e a base zerada voltava com o historico de manutencao antigo.
+CABECALHOS[ABAS.PLANO_MANUTENCAO] = CAB_PLANO_MANUT_;
+LARGURAS[ABAS.PLANO_MANUTENCAO] = [180, 220, 110, 130, 80];
+LINHAS_MINIMAS[ABAS.PLANO_MANUTENCAO] = 500;
+CABECALHOS[ABAS.MANUTENCOES_REALIZADAS] = CAB_MANUT_FEITAS_;
+LARGURAS[ABAS.MANUTENCOES_REALIZADAS] = [100, 110, 220, 100, 240, 200, 150, 160];
+LINHAS_MINIMAS[ABAS.MANUTENCOES_REALIZADAS] = 12000;
 
 /** Cria as abas de dados que ainda nao existem e padroniza o visual. */
 function montarAbasDeDados_() {
@@ -2243,7 +2100,8 @@ function montarAbasDeDados_() {
 
   [ABAS.CENTROS, ABAS.VEICULOS, ABAS.LANCAMENTOS, ABAS.ODOMETRO, ABAS.HISTORICO,
    ABAS.FORNECEDORES, ABAS.CARGA_BOMBA, ABAS.RATEIO_MENSAL, ABAS.ORCAMENTO,
-   ABAS.DEPRECIACAO_MENSAL, ABAS.PALETES_MENSAL]
+   ABAS.DEPRECIACAO_MENSAL, ABAS.PALETES_MENSAL,
+   ABAS.PLANO_MANUTENCAO, ABAS.MANUTENCOES_REALIZADAS]
     .forEach(function (nome) {
       const sheet = aba_(nome, true);
       const minimoLinhas = (nome === ABAS.LANCAMENTOS || nome === ABAS.ODOMETRO)
@@ -2266,6 +2124,7 @@ function montarAbasDeDados_() {
   // montar fórmulas, validações e relatórios.
   migrarCentroAcParaAdmCentral_();
   migrarGrupoTransporteParaEntregas_();
+  liberarCombustivelLoja01_();
   // V4.42: em planilha que ja rodava, o parametro GRUPOS_FROTA esta gravado sem
   // a categoria nova — e categoria fora de grupo cai em "Outros" sem avisar.
   garantirCategoriaNoGrupoDeTransporte_('Cavalo Mecanico');
@@ -2402,6 +2261,26 @@ function precoLitroCarga_(litros, valor) {
   return l > 0 ? v / l : 0;
 }
 
+/**
+ * O preco do litro depois de uma movimentacao do tanque.
+ *
+ * DOIS caminhos precisam dele: estadoTanque_ (que diz quanto vale o saldo de
+ * hoje) e recalcularAbastecimentosInternos_ (que revaloriza o passado quando
+ * uma carga e corrigida). A conta era a MESMA, escrita duas vezes — e duas
+ * escritas da mesma conta sao duas chances de uma mudar sozinha. Quando isso
+ * acontece, o saldo do tanque e o valor gravado no lancamento divergem em
+ * centavos que ninguem consegue explicar.
+ *
+ * A carga de ABERTURA tem preco proprio: ela nao tem nota, entao o valor vem
+ * do parametro. Sem nota e sem parametro, mantem o preco anterior em vez de
+ * zerar — zerar faria o abastecimento seguinte sair de graca.
+ */
+function precoLitroDaCarga_(m, alvo, precoAnterior) {
+  return m.abertura
+    ? (precoAberturaTanque_(alvo) || precoLitroCarga_(m.litros, m.valor) || precoAnterior)
+    : (precoLitroCarga_(m.litros, m.valor) || precoAnterior);
+}
+
 function estadoTanque_(produto, dataReferencia) {
   const alvo = String(produto || PRODUTO_DIESEL).trim().toUpperCase();
   const limite = dataReferencia instanceof Date && !isNaN(dataReferencia.getTime())
@@ -2416,6 +2295,9 @@ function estadoTanque_(produto, dataReferencia) {
       data: data, entrada: true,
       litros: Number(c[COL_CARGA.QUANTIDADE - 1]) || 0,
       valor: Number(c[COL_CARGA.VALOR - 1]) || 0,
+      // Saldo trazido do arquivamento (19_Arquivamento): o preço a seguir é o
+      // da última carga REAL antes do arquivo, guardado à parte.
+      abertura: ehSaldoAbertura_(c[COL_CARGA.DOCUMENTO - 1]),
     });
   });
 
@@ -2456,7 +2338,7 @@ function estadoTanque_(produto, dataReferencia) {
       // Ajuste de estoque entra com litros negativos (perda medida) e nao
       // redefine o preco: `precoLitroCarga_` devolve 0 para litro nao
       // positivo, e o `||` mantem o preco da ultima carga de verdade.
-      precoLitro = precoLitroCarga_(m.litros, m.valor) || precoLitro;
+      precoLitro = precoLitroDaCarga_(m, alvo, precoLitro);
       return;
     }
     if (litros <= 0) {
@@ -2484,6 +2366,66 @@ function estadoTanque_(produto, dataReferencia) {
     diferencaValorizacao: Math.round(diferencaValorizacao * 100) / 100,
     litrosSemLastro: litrosSemLastro,
   };
+}
+
+/**
+ * DIAGNOSTICO (somente leitura): compara o fuso do script com o da planilha.
+ * Se diferirem, o inicio do periodo aparece um dia antes (ex.: 30/11).
+ */
+function diagnosticarFuso() {
+  const p = periodoAtual_();
+  Logger.log('Fuso do SCRIPT (execução atual): ' + Session.getScriptTimeZone());
+  Logger.log('Fuso da PLANILHA: ' + ss_().getSpreadsheetTimeZone());
+  Logger.log('Início do período: ' + Utilities.formatDate(p.inicio, timezone_(), 'dd/MM/yyyy HH:mm'));
+  Logger.log('Fim do período: ' + Utilities.formatDate(p.fim, timezone_(), 'dd/MM/yyyy HH:mm'));
+}
+
+/**
+ * DIAGNOSTICO (somente leitura): roda pelo editor e lista no log cada
+ * abastecimento que o tanque contou como "sem carga registrada", refazendo a
+ * mesma simulacao de `estadoTanque_`. A coluna "origem" diz se o lancamento
+ * esta marcado "Interno" ou se foi deduzido do tipo "Combustivel Proprio"
+ * com o campo vazio (lancamento antigo).
+ */
+function diagnosticarSemLastro() {
+  const produto = PRODUTO_DIESEL;
+  const movimentos = [];
+  lerCargasBomba_().forEach(function (c) {
+    if (String(c[COL_CARGA.PRODUTO - 1] || '').trim().toUpperCase() !== produto) return;
+    movimentos.push({ data: c[COL_CARGA.DATA - 1], entrada: true,
+      litros: Number(c[COL_CARGA.QUANTIDADE - 1]) || 0, linha: c.linha });
+  });
+  lerLancamentos_().forEach(function (l) {
+    if (produtoDoTipo_(l[L_.TIPO]) !== produto) return;
+    if (tipoAbastecimentoDe_(l[L_.TIPO], l[L_.TIPO_ABASTECIMENTO]) !== ABASTECIMENTO_INTERNO) return;
+    const data = l[L_.DATA];
+    const litros = Number(l[L_.LITROS]) || 0;
+    if (!(data instanceof Date) || isNaN(data.getTime()) || litros <= 0) return;
+    movimentos.push({ data: data, entrada: false, litros: litros, linha: l.linhaPlanilha,
+      placa: String(l[L_.PLACA] || ''),
+      origem: String(l[L_.TIPO_ABASTECIMENTO] || '').trim() ? 'marcado Interno' : 'deduzido (campo vazio)' });
+  });
+  movimentos.sort(function (a, b) {
+    if (a.data - b.data !== 0) return a.data - b.data;
+    return (a.entrada === b.entrada) ? 0 : (a.entrada ? -1 : 1);
+  });
+  const primeiraCarga = movimentos.filter(function (m) { return m.entrada; })[0];
+  Logger.log('Primeira carga de ' + produto + ': ' +
+    (primeiraCarga ? formatarData_(primeiraCarga.data) + ' (linha ' + primeiraCarga.linha + ' da Carga na Bomba)' : 'nenhuma'));
+  let litros = 0, total = 0;
+  movimentos.forEach(function (m) {
+    if (m.entrada) { litros += m.litros; return; }
+    const consumidos = Math.max(0, Math.min(m.litros, litros));
+    const falta = m.litros - consumidos;
+    litros -= consumidos;
+    if (litros <= 0.0001) litros = 0;
+    if (falta > 0.001) {
+      total += falta;
+      Logger.log(formatarData_(m.data) + ' | ' + m.placa + ' | ' + numBR_(falta, 1) + ' L sem lastro de ' +
+        numBR_(m.litros, 1) + ' L | Lançamentos linha ' + m.linha + ' | ' + m.origem);
+    }
+  });
+  Logger.log('TOTAL sem lastro: ' + numBR_(total, 1) + ' L');
 }
 
 /**
@@ -2539,13 +2481,8 @@ function montarParametros_() {
   // V4.7.2: o corte é saneado UMA vez, antes do laço. DIA_INICIO_PERIODO vem antes
   // de DIA_FIM_PERIODO na lista, então derivar um do outro dentro do laço dependeria
   // da ordem dos parâmetros — coisa que ninguém lembra ao inserir um item novo.
-  let corteSaneado = Math.floor(Number(
-    existentes.hasOwnProperty('DIA_FIM_PERIODO') && existentes['DIA_FIM_PERIODO'] !== ''
-      ? existentes['DIA_FIM_PERIODO'] : DIA_CORTE_PADRAO_));
-  if (!isFinite(corteSaneado) || corteSaneado < 1 || corteSaneado > 31) {
-    corteSaneado = DIA_CORTE_PADRAO_;
-  }
-  const inicioDerivado = corteSaneado >= DIA_CORTE_MES_CIVIL_ ? 1 : corteSaneado + 1;
+  const corteSaneado = DIA_CORTE_PADRAO_;
+  const inicioDerivado = 1;
 
   const linhas = PARAMETROS_PADRAO.map(function (p) {
     let valor = existentes.hasOwnProperty(p[0]) && existentes[p[0]] !== '' ? existentes[p[0]] : p[1];
@@ -2707,20 +2644,12 @@ function aplicarPeriodoNaPlanilha_() {
   if (!sheet || !linhaIni) return;
   let mes = '';
   try { mes = normalizarMesReferencia_(sheet.getRange(LINHA_PARAM_INICIAL, 2).getValue()); } catch (e) { mes = ''; }
-  const livre = periodoLivreAtivo_(mes);
   const celIni = sheet.getRange(linhaIni, 2);
   const celFim = sheet.getRange(linhaIni + 1, 2);
-  if (livre) {
-    celIni.setValue(new Date(livre.inicio.getFullYear(), livre.inicio.getMonth(), livre.inicio.getDate()));
-    celFim.setValue(new Date(livre.fim.getFullYear(), livre.fim.getMonth(), livre.fim.getDate()));
-    sheet.getRange(linhaIni, 3).setValue('DATAS LIVRES — para mudar, digite novas datas em B' + linhaIni +
-      '/B' + (linhaIni + 1) + '; para voltar à regra do dia de corte, altere DIA_FIM_PERIODO');
-  } else {
-    const f = formulasPeriodoParametros_();
-    celIni.setFormula(fx_(f.inicio));
-    celFim.setFormula(fx_(f.fim));
-    sheet.getRange(linhaIni, 3).setValue('');
-  }
+  const f = formulasPeriodoParametros_();
+  celIni.setFormula(fx_(f.inicio));
+  celFim.setFormula(fx_(f.fim));
+  sheet.getRange(linhaIni, 3).setValue('');
   celIni.setNumberFormat('dd/mm/yyyy');
   celFim.setNumberFormat('dd/mm/yyyy');
   // Conserta tambem aqui, e nao so no Instalar: trocar o dia de corte e a
@@ -3295,9 +3224,9 @@ function aplicarValidacoes_() {
     .build();
 
   const regraNaturezaOficina = SpreadsheetApp.newDataValidation()
-    .requireValueInList(NATUREZAS_OFICINA.concat([NATUREZA_OFICINA_LEGADO_]), true)
+    .requireValueInList(NATUREZAS_VALIDAS_LANCAMENTO_, true)
     .setAllowInvalid(false)
-    .setHelpText('Obrigatório nos lançamentos de Oficina. Escolha a natureza principal do gasto.')
+    .setHelpText('Oficina: natureza principal do gasto. Pneus: novo ou recapado.')
     .build();
 
   const regraCentro = SpreadsheetApp.newDataValidation()
@@ -3702,8 +3631,8 @@ function garantirValidacaoTiposLancamento_(sheet, tipo, natureza) {
   const nats = listaDaRegra(COL_LANC.NATUREZA_OFICINA);
   if (nats && natureza && nats.indexOf(String(natureza)) === -1) {
     sheet.getRange(2, COL_LANC.NATUREZA_OFICINA, max, 1).setDataValidation(SpreadsheetApp.newDataValidation()
-      .requireValueInList(NATUREZAS_OFICINA.concat([NATUREZA_OFICINA_LEGADO_]), true).setAllowInvalid(false)
-      .setHelpText('Obrigatório nos lançamentos de Oficina. Escolha a natureza principal do gasto.').build());
+      .requireValueInList(NATUREZAS_VALIDAS_LANCAMENTO_, true).setAllowInvalid(false)
+      .setHelpText('Oficina: natureza principal do gasto. Pneus: novo ou recapado.').build());
   }
 }
 
@@ -4300,6 +4229,7 @@ function dadosFormulario() {
     tiposKg: TIPOS_QUANTIDADE_KG,
     tiposAtivo: TIPOS_ATIVO,
     naturezasOficina: NATUREZAS_OFICINA,
+    naturezasPneu: NATUREZAS_PNEU,
     // V4.7.2: o formulario precisa saber quais tipos aceitam KM (so combustivel),
     // quais fornecedores existem e quais sao os produtos da bomba.
     tiposCombustivel: TIPOS_COMBUSTIVEL,
@@ -4310,9 +4240,12 @@ function dadosFormulario() {
     produtosBomba: PRODUTOS_BOMBA,
     combustiveis: COMBUSTIVEIS_VEICULO,
     mes: mesRef,
-    inicio: Utilities.formatDate(periodo.inicio, tz, 'yyyy-MM-dd'),
-    fim: Utilities.formatDate(periodo.fim, tz, 'yyyy-MM-dd'),
+    // Mês civil montado direto do texto AAAA-MM: não depende de Date nem de fuso,
+    // então o dia 1 nunca vira 02 (overflow) nem 30 do mês anterior (fuso).
+    inicio: mesRef + '-01',
+    fim: mesRef + '-' + ('0' + new Date(Number(mesRef.slice(0, 4)), Number(mesRef.slice(5, 7)), 0).getDate()).slice(-2),
     dataSugerida: Utilities.formatDate(dentroDoPeriodo ? hoje : periodo.fim, tz, 'yyyy-MM-dd'),
+    versao: VERSAO_SISTEMA,
   };
 }
 
@@ -4553,7 +4486,20 @@ function salvarLancamento_(dados, opcoesSalvar) {
     const tipoLimpo = String(dados.tipo || '').trim();
     const ehCombustivel = TIPOS_COMBUSTIVEL.indexOf(tipoLimpo) !== -1;
     const saiDoTanque = TIPOS_DO_TANQUE.indexOf(tipoLimpo) !== -1;
-    const naturezaOficina = ehOficina ? String(dados.naturezaOficina || '').trim().slice(0, 120) : '';
+    // Pneus: novo ou recapado, na mesma coluna da natureza. A Central da
+    // planilha manda pelo campo da natureza; a tela, por `tipoPneu`.
+    const ehPneu = tipoLimpo === 'Pneus';
+    const tipoPneu = ehPneu ? String(dados.tipoPneu || (NATUREZAS_PNEU.indexOf(
+      String(dados.naturezaOficina || '').trim()) !== -1 ? dados.naturezaOficina : '') || '').trim() : '';
+    if (ehPneu && tipoPneu && NATUREZAS_PNEU.indexOf(tipoPneu) === -1) {
+      erros.push('Pneu inválido. Use ' + NATUREZAS_PNEU.join(' ou ') + '.');
+    }
+    // Quem manda o campo (a tela e o formulário lateral) é obrigado a escolher.
+    if (ehPneu && !tipoPneu && dados.tipoPneu !== undefined) {
+      erros.push('Informe se o pneu é novo ou recapado.');
+    }
+    const naturezaOficina = ehOficina ? String(dados.naturezaOficina || '').trim().slice(0, 120)
+      : (NATUREZAS_PNEU.indexOf(tipoPneu) !== -1 ? tipoPneu : '');
     const detalheOficina = ehOficina ? String(dados.detalheOficina || '').trim().slice(0, 500) : '';
     const fornecedor = String(dados.fornecedor || '').trim().slice(0, 180);
     // Vazio cai no que o tipo de despesa ja dizia (Proprio = Interno).
@@ -4624,6 +4570,13 @@ function salvarLancamento_(dados, opcoesSalvar) {
     if (km !== null && !ehCombustivel) {
       erros.push('KM / horímetro só é aceito em lançamento de combustível. ' +
         'Este tipo de despesa não movimenta o odômetro.');
+      km = null;
+    }
+    // Carreta nao tem odometro (21_SemKm). Um KM digitado ali e
+    // numero inventado, e entraria na serie de km/l como se fosse leitura.
+    if (km !== null && placa && veiculoSemKm_(placa)) {
+      erros.push('O veículo ' + placa + ' não tem KM (carreta). ' +
+        'Deixe o campo KM em branco.');
       km = null;
     }
     if (km !== null) {
@@ -5221,16 +5174,7 @@ function executarFechamentoCritico_(mesRef) {
     const exportacao = exportarPeriodoPlanilha_(mesRef, 'automático pré-fechamento');
     congelarResumo_(mesRef);
     gravarHistorico_(mesRef, total);
-    // Período com datas livres: o próximo começa no dia seguinte ao fim dele, para não
-    // deixar dias sem período (buraco) nem contados duas vezes.
-    const livreFechado = periodoLivreAtivo_(mesRef);
     const proximo = proximoMes_(mesRef);
-    if (livreFechado) {
-      limparPeriodoLivre_();
-      const fimPadrao = periodoDoMes_(proximo).fim;
-      const iniProx = new Date(livreFechado.fim.getFullYear(), livreFechado.fim.getMonth(), livreFechado.fim.getDate() + 1);
-      if (iniProx <= fimPadrao) gravarPeriodoLivre_(proximo, iniProx, fimPadrao);
-    }
     gravarParam_('MES_REFERENCIA', proximo);
     reconstruirRelatorios_();
     escreverConferencia_(coletarProblemas_());
@@ -5319,24 +5263,10 @@ function mesCompetenciaDaData_(data) {
   if (CORTE_COMPETENCIA_EXEC_ === null) {
     CORTE_COMPETENCIA_EXEC_ = ehMesCivil_() ? 31 : diaCortePeriodo_();
   }
-  // Datas dentro de um período com datas livres pertencem à competência dele.
-  const livre = lerPeriodoLivre_();
-  if (livre && data >= livre.inicio && data <= livre.fim) return livre.mes;
   let ano = data.getFullYear();
   let mes = data.getMonth() + 1;
   if (data.getDate() > CORTE_COMPETENCIA_EXEC_) { mes++; if (mes > 12) { mes = 1; ano++; } }
-  const pelaRegra = ano + '-' + ('0' + mes).slice(-2);
-  // Dias que o corte poria na competência livre, mas que ficaram fora das datas
-  // escolhidas, vão para o mês vizinho (depois do fim -> seguinte; antes -> anterior).
-  if (livre && pelaRegra === livre.mes) {
-    if (data > livre.fim) return proximoMes_(livre.mes);
-    if (data < livre.inicio) {
-      const partes = livre.mes.split('-').map(Number);
-      const m = partes[1] === 1 ? 12 : partes[1] - 1;
-      return (partes[1] === 1 ? partes[0] - 1 : partes[0]) + '-' + ('0' + m).slice(-2);
-    }
-  }
-  return pelaRegra;
+  return ano + '-' + ('0' + mes).slice(-2);
 }
 
 /**
@@ -5421,10 +5351,14 @@ function auditarIntegridadeHistorico_() {
   if (!sheet || sheet.getLastRow() < 2) return { ok:true, divergencias:[], semHash:0, semFechado:[], verificados:0 };
   const snapshot = snapshotIntegridadeBase_();
   const dados = sheet.getRange(2,1,sheet.getLastRow()-1,6).getValues();
-  const divergencias=[]; const semFechado=[]; let semHash=0, verificados=0;
+  const divergencias=[]; const semFechado=[]; let semHash=0, verificados=0, arquivados=0;
+  // Meses arquivados: os lançamentos estão na planilha de arquivo, com cópia do
+  // lacre. Conferir aqui acusaria "adulteração" que não existe.
+  const foraDaBase = mesesArquivados_();
   dados.forEach(function(l) {
     if (!l[0]) return;
     let mes=''; try { mes=normalizarMesReferencia_(l[0]); } catch(e) { return; }
+    if (foraDaBase[mes]) { arquivados++; return; }
     if (!ss_().getSheetByName('Fechado ' + mes)) semFechado.push(mes);
     const esperado=String(l[3]||'').trim();
     if (!esperado) { semHash++; return; }
@@ -5437,7 +5371,7 @@ function auditarIntegridadeHistorico_() {
     try { PropertiesService.getScriptProperties().deleteProperty(PROP_ALERTA_INTEGRIDADE_HISTORICO_); } catch (e) {}
     invalidarCacheSaude_();
   }
-  return { ok: ok, divergencias:divergencias, semHash:semHash, semFechado:semFechado, verificados:verificados };
+  return { ok: ok, divergencias:divergencias, semHash:semHash, semFechado:semFechado, verificados:verificados, arquivados:arquivados };
 }
 
 /** Insere (ou atualiza) a linha do mês no Histórico e sela a base fechada. */
@@ -5812,7 +5746,9 @@ function coletarProblemas_(opcoesColeta) {
       // construção, não por descuido de ninguém. Cobrar uma segunda leitura
       // que ainda não podia existir é acusar o operador de um erro que ele não
       // cometeu, e pendência que não procede ensina a ignorar a lista inteira.
-      if (litros > 0 && km === 0) {
+      // Carreta nao tem KM (21_SemKm): cobrar leitura dela seria
+      // pendencia que nao procede.
+      if (litros > 0 && km === 0 && !mapaSemKm_()[normalizaPlaca_(placa)]) {
         const chaveKm = normalizaPlaca_(placa);
         const leituras = leiturasNoPeriodo[chaveKm] || 0;
         const abastecimentos = abastecimentosNoPeriodo[chaveKm] || 0;
@@ -6303,7 +6239,8 @@ function auditarProtecoesPerfil_() {
   [ABAS.DASHBOARD,ABAS.RATEIO,ABAS.LOG,ABAS.PARAMETROS,ABAS.USUARIOS,
    ABAS.VEICULOS,ABAS.CENTROS,ABAS.HISTORICO,
    ABAS.RATEIO_MENSAL,ABAS.ORCAMENTO,
-   ABAS.DEPRECIACAO_MENSAL,ABAS.PALETES_MENSAL].forEach(function(n){ exigirFolha(n,admins,[]); });
+   ABAS.DEPRECIACAO_MENSAL,ABAS.PALETES_MENSAL,
+   ABAS.PLANO_MANUTENCAO,ABAS.MANUTENCOES_REALIZADAS].forEach(function(n){ exigirFolha(n,admins,[]); });
   exigirFolha(ABAS.RESUMO,operacionais,[]);
   exigirFolha(ABAS.CONSULTA,admins,['B3']);
   exigirFaixa(ABAS.CONSULTA,'B3',todos);
@@ -6435,7 +6372,6 @@ function onOpen() {
     .addItem('🔒 Fechar período', 'fecharPeriodo')
     .addItem('↩️ Reabrir mês anterior', 'reabrirMesAnterior')
     .addItem('📅 Alterar período aberto', 'alterarPeriodoPlanilha')
-    .addItem('🗓️ Definir datas do período (início e fim)', 'definirPeriodoLivrePlanilha')
     .addSeparator()
     .addItem('📦 Exportar período em planilha', 'exportarPeriodoComAviso')
     .addItem('📚 Histórico mensal', 'irParaHistorico');
@@ -6585,6 +6521,7 @@ function organizarAbas_() {
   const ordem = [ABAS.CENTRAL_OPERACIONAL, ABAS.DASHBOARD, ABAS.RESUMO, ABAS.RELATORIOS, ABAS.RATEIO, ABAS.CONSULTA,
     ABAS.LANCAMENTOS, ABAS.ODOMETRO, ABAS.CARGA_BOMBA, ABAS.VEICULOS, ABAS.CENTROS,
     ABAS.RATEIO_MENSAL, ABAS.ORCAMENTO, ABAS.DEPRECIACAO_MENSAL, ABAS.PALETES_MENSAL,
+    ABAS.PLANO_MANUTENCAO, ABAS.MANUTENCOES_REALIZADAS,
     ABAS.FORNECEDORES,
     ABAS.HISTORICO, ABAS.PARAMETROS, ABAS.CONFERENCIA, ABAS.USUARIOS, ABAS.LOG];
   ordem.forEach(function (nome, i) {
@@ -6609,6 +6546,8 @@ function organizarAbas_() {
   cores[ABAS.ORCAMENTO] = CORES.GRAFITE;
   cores[ABAS.DEPRECIACAO_MENSAL] = CORES.GRAFITE;
   cores[ABAS.PALETES_MENSAL] = CORES.GRAFITE;
+  cores[ABAS.PLANO_MANUTENCAO] = CORES.GRAFITE;
+  cores[ABAS.MANUTENCOES_REALIZADAS] = CORES.GRAFITE;
   cores[ABAS.FORNECEDORES] = CORES.GRAFITE;
   cores[ABAS.CARGA_BOMBA] = CORES.LARANJA;
   cores[ABAS.HISTORICO] = CORES.PRETO;
@@ -6714,6 +6653,8 @@ function sobre() {
  */
 
 const TEMPO_SESSAO_SEGUNDOS = 21600; // 6 horas
+// Teto desde o login: o cache renova a cada uso, então sem isto a sessão não venceria nunca.
+const TEMPO_MAXIMO_SESSAO_MS = 12 * 60 * 60 * 1000;
 
 /**
  * Contexto de segurança da execução atual.
@@ -6891,13 +6832,15 @@ function montarUsuarios_() {
       const senhaTemporaria = gerarSenhaTemporaria_();
       const salt = Utilities.getUuid();
       sheet.appendRow([
-        email, 'Administrador inicial', 'ADMIN', salt,
-        hashSenha_(senhaTemporaria, salt), 'SIM',
+        email, 'Administrador inicial', 'ADMIN', '', '', 'SIM',
         'Criado automaticamente na instalação; altere a senha após o primeiro acesso.', 'SIM'
       ]);
+      gravarCredencial_(email, salt, gerarHashSenha_(senhaTemporaria, salt));
       return { email: email, senhaTemporaria: senhaTemporaria };
     }
   }
+  // Instalação/atualização: tira da planilha qualquer salt/hash que ainda esteja lá.
+  migrarCredenciaisUsuarios_();
   return null;
 }
 
@@ -6919,8 +6862,7 @@ function redefinirSenhaAdministrador() {
   const senhaTemporaria = gerarSenhaTemporaria_();
   const novoSalt = Utilities.getUuid();
   const sheet = aba_(ABAS.USUARIOS);
-  sheet.getRange(usuario.linha, 4).setValue(novoSalt);
-  sheet.getRange(usuario.linha, 5).setValue(hashSenha_(senhaTemporaria, novoSalt));
+  gravarCredencial_(email, novoSalt, gerarHashSenha_(senhaTemporaria, novoSalt), usuario.linha);
   sheet.getRange(usuario.linha, 6).setValue('SIM');
   sheet.getRange(usuario.linha, 8).setValue('SIM');
   incrementarVersaoSessaoUsuario_(email);
@@ -6949,14 +6891,154 @@ function validarSenhaTemporariaAdmin_(senha) {
   return { ok: true, fornecida: true, senha: valor };
 }
 
+/**
+ * Hash LEGADO (v1): uma rodada de SHA-256. Continua existindo só porque o
+ * formato v2 é construído EM CIMA dele (ver gerarHashSenha_), o que permite
+ * migrar todas as contas antigas sem conhecer as senhas.
+ */
 function hashSenha_(senha, salt) {
   const texto = String(salt) + '|' + String(senha);
   const bytes = Utilities.computeDigest(
     Utilities.DigestAlgorithm.SHA_256, texto, Utilities.Charset.UTF_8);
+  return bytesParaHex_(bytes);
+}
+
+function bytesParaHex_(bytes) {
   return bytes.map(function (b) {
     const v = b < 0 ? b + 256 : b;
     return ('0' + v.toString(16)).slice(-2);
   }).join('');
+}
+
+/* --------------------------------------------------------------------------
+ * Credenciais (Segurança)
+ *
+ * 1) Hash v2 = derivação no estilo PBKDF2 (HMAC-SHA256 iterado) aplicada
+ *    sobre o hash v1. Uma rodada de SHA-256 é rápida demais: quem copiasse os
+ *    hashes testaria bilhões de senhas por segundo. Com milhares de rodadas
+ *    cada tentativa fica milhares de vezes mais cara.
+ *    Formato gravado: 'v2$<iteracoes>$<hex>'. As iterações ficam no próprio
+ *    valor, então ITERACOES_SENHA_ pode subir no futuro sem quebrar contas.
+ *
+ * 2) Salt e hash saem da aba Usuários e vão para as Script Properties, que só
+ *    o dono do script lê. Colunas ocultas na planilha não protegem nada:
+ *    qualquer pessoa com acesso de leitura pode reexibi-las.
+ *    Leitura tolerante: se não existir credencial nas Properties, usa o que
+ *    estiver na planilha (formato antigo) e migra no primeiro uso.
+ * ------------------------------------------------------------------------ */
+const PREFIXO_CREDENCIAL_ = 'CRED_';
+const ITERACOES_SENHA_ = 2000;
+
+function derivarHashSenha_(hexV1, salt, iteracoes) {
+  const chave = Utilities.newBlob(String(salt)).getBytes();
+  let u = Utilities.computeHmacSha256Signature(Utilities.newBlob(String(hexV1)).getBytes(), chave);
+  const acumulado = u.slice();
+  for (let i = 1; i < iteracoes; i++) {
+    u = Utilities.computeHmacSha256Signature(u, chave);
+    for (let j = 0; j < acumulado.length; j++) acumulado[j] ^= u[j];
+  }
+  return bytesParaHex_(acumulado);
+}
+
+function fortalecerHashLegado_(hexV1, salt) {
+  return 'v2$' + ITERACOES_SENHA_ + '$' + derivarHashSenha_(hexV1, salt, ITERACOES_SENHA_);
+}
+
+/** Hash no formato atual, pronto para ser armazenado. */
+function gerarHashSenha_(senha, salt) {
+  return fortalecerHashLegado_(hashSenha_(senha, salt), salt);
+}
+
+function hashSenhaEhLegado_(armazenado) {
+  return String(armazenado || '').indexOf('v2$') !== 0;
+}
+
+/** Comparação em tempo constante (não sai no primeiro caractere diferente). */
+function textosIguaisTempoConstante_(a, b) {
+  const x = String(a || ''), y = String(b || '');
+  let diferenca = x.length ^ y.length;
+  const n = Math.max(x.length, y.length);
+  for (let i = 0; i < n; i++) diferenca |= (x.charCodeAt(i) || 0) ^ (y.charCodeAt(i) || 0);
+  return diferenca === 0;
+}
+
+/** Confere a senha contra o hash armazenado, aceitando v1 (legado) e v2. */
+function conferirSenha_(senha, salt, armazenado) {
+  if (!salt || !armazenado) return false;
+  const valor = String(armazenado);
+  const hexV1 = hashSenha_(senha, salt);
+  if (hashSenhaEhLegado_(valor)) return textosIguaisTempoConstante_(hexV1, valor);
+  const partes = valor.split('$');
+  const iteracoes = Number(partes[1]);
+  if (partes.length !== 3 || !(iteracoes >= 1) || iteracoes > 100000) return false;
+  return textosIguaisTempoConstante_(derivarHashSenha_(hexV1, salt, iteracoes), partes[2]);
+}
+
+function chaveCredencial_(email) {
+  const alvo = String(email || '').trim().toLowerCase();
+  const bytes = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, alvo, Utilities.Charset.UTF_8);
+  return PREFIXO_CREDENCIAL_ + bytesParaHex_(bytes).slice(0, 32);
+}
+
+function lerCredencial_(email) {
+  if (!email) return null;
+  try {
+    const bruto = PropertiesService.getScriptProperties().getProperty(chaveCredencial_(email));
+    if (!bruto) return null;
+    const dados = JSON.parse(bruto);
+    return dados && dados.salt && dados.hash ? dados : null;
+  } catch (e) {
+    console.warn('lerCredencial_: ' + e.message);
+    return null;
+  }
+}
+
+/**
+ * Grava a credencial nas Properties e apaga salt/hash da planilha.
+ * `linha` é opcional: quando informada, limpa as colunas 4 e 5 dessa linha.
+ */
+function gravarCredencial_(email, salt, hashArmazenado, linha) {
+  PropertiesService.getScriptProperties().setProperty(
+    chaveCredencial_(email), JSON.stringify({ salt: salt, hash: hashArmazenado }));
+  if (linha) {
+    const sheet = ss_().getSheetByName(ABAS.USUARIOS);
+    if (sheet) sheet.getRange(linha, 4, 1, 2).setValues([['', '']]);
+  }
+  invalidarCacheUsuario_(email);
+}
+
+function removerCredencial_(email) {
+  try { PropertiesService.getScriptProperties().deleteProperty(chaveCredencial_(email)); }
+  catch (e) { console.warn('removerCredencial_: ' + e.message); }
+}
+
+/**
+ * Migra TODAS as credenciais que ainda estão na planilha: fortalece o hash v1
+ * para v2 (não precisa da senha) e move para as Properties.
+ * Chamado na instalação/atualização do sistema. Idempotente.
+ */
+function migrarCredenciaisUsuarios_() {
+  const sheet = ss_().getSheetByName(ABAS.USUARIOS);
+  if (!sheet || sheet.getLastRow() < 2) return 0;
+  const n = sheet.getLastRow() - 1;
+  const dados = sheet.getRange(2, 1, n, 5).getValues();
+  let migradas = 0;
+  dados.forEach(function (l, i) {
+    const email = String(l[0] || '').trim().toLowerCase();
+    const salt = String(l[3] || '');
+    const hash = String(l[4] || '');
+    if (!email || !salt || !hash) return;
+    // Credencial nas Properties sempre vence: a da planilha pode ser antiga.
+    if (!lerCredencial_(email)) {
+      gravarCredencial_(email, salt, hashSenhaEhLegado_(hash) ? fortalecerHashLegado_(hash, salt) : hash);
+      migradas++;
+    }
+    l[3] = ''; l[4] = '';
+    dados[i] = l;
+  });
+  sheet.getRange(2, 1, n, 5).setValues(dados);
+  if (migradas) registrarLog_('Migrar credenciais', migradas + ' credencial(is) movida(s) para armazenamento protegido');
+  return migradas;
 }
 
 function buscarUsuarioPorEmail_(email) {
@@ -6967,13 +7049,16 @@ function buscarUsuarioPorEmail_(email) {
   const dados = sheet.getRange(2, 1, sheet.getLastRow() - 1, 8).getValues();
   for (let i = 0; i < dados.length; i++) {
     if (String(dados[i][0] || '').trim().toLowerCase() !== alvo) continue;
+    const credencial = lerCredencial_(alvo);
     return {
       linha: i + 2,
       email: alvo,
       nome: String(dados[i][1] || alvo),
       perfil: String(dados[i][2] || '').trim().toUpperCase(),
-      salt: String(dados[i][3] || ''),
-      senhaHash: String(dados[i][4] || ''),
+      // Properties primeiro; a planilha só vale para cadastros ainda não migrados.
+      salt: credencial ? credencial.salt : String(dados[i][3] || ''),
+      senhaHash: credencial ? credencial.hash : String(dados[i][4] || ''),
+      credencialNaPlanilha: !credencial && !!String(dados[i][4] || ''),
       ativo: String(dados[i][5] || '').trim().toUpperCase() === 'SIM',
       trocarSenha: String(dados[i][7] || '').trim().toUpperCase() === 'SIM',
     };
@@ -7138,12 +7223,26 @@ function estadoFalhaLogin_(email) {
   try { return JSON.parse(bruto); } catch (e) { return { tentativas: 0 }; }
 }
 
-function registrarFalhaLogin_(email) {
+function registrarFalhaLogin_(email, cadastrado) {
   const cache = CacheService.getScriptCache();
   const estado = estadoFalhaLogin_(email);
   estado.tentativas = Number(estado.tentativas || 0) + 1;
   estado.ultimoMs = Date.now();
   try { cache.put(chaveFalhaLogin_(email), JSON.stringify(estado), BLOQUEIO_LOGIN_SEGUNDOS_); } catch (e) {}
+  // Bloqueio é evento de segurança: o ADMIN precisa ver no Log se alguém está
+  // tentando adivinhar a senha (ou travando de propósito a conta de outra pessoa).
+  if (cadastrado === true && estado.tentativas === MAX_TENTATIVAS_LOGIN_) {
+    try {
+      const alvo = String(email || '').trim().toLowerCase();
+      PropertiesService.getScriptProperties().setProperty(
+        PREFIXO_LOG_LOGIN_PENDENTE_ + Date.now() + '_' + Utilities.getUuid().slice(0, 8),
+        JSON.stringify({
+          quando: new Date().toISOString(), quem: alvo, acao: 'Login bloqueado',
+          detalhe: alvo + ' • ' + MAX_TENTATIVAS_LOGIN_ + ' tentativas inválidas • bloqueado por ' +
+            Math.round(BLOQUEIO_LOGIN_SEGUNDOS_ / 60) + ' min'
+        }));
+    } catch (e) { console.warn('registrarFalhaLogin_: ' + e.message); }
+  }
   return estado.tentativas;
 }
 
@@ -7184,9 +7283,8 @@ function autenticarUsuario_(email, senha) {
     return { ok: false, mensagem: 'Muitas tentativas inválidas. Aguarde alguns minutos e tente novamente.' };
   }
   const usuario = usuarioLoginComCache_(alvo);
-  if (!usuario || !usuario.ativo || !usuario.salt || !usuario.senhaHash ||
-      hashSenha_(senha, usuario.salt) !== usuario.senhaHash) {
-    registrarFalhaLogin_(alvo);
+  if (!usuario || !usuario.ativo || !conferirSenha_(senha, usuario.salt, usuario.senhaHash)) {
+    registrarFalhaLogin_(alvo, !!usuario);
     return { ok: false, mensagem: 'Usuário ou senha inválidos.' };
   }
   if (PERFIS_ACESSO.indexOf(usuario.perfil) === -1) {
@@ -7194,6 +7292,16 @@ function autenticarUsuario_(email, senha) {
     return { ok: false, mensagem: 'Usuário ou senha inválidos.' };
   }
   limparFalhasLogin_(alvo);
+  // Migração no primeiro login: hash v1 vira v2 e sai da planilha.
+  if (usuario.credencialNaPlanilha || hashSenhaEhLegado_(usuario.senhaHash)) {
+    try {
+      const novoSalt = Utilities.getUuid();
+      gravarCredencial_(alvo, novoSalt, gerarHashSenha_(senha, novoSalt),
+        usuario.credencialNaPlanilha ? usuario.linha : null);
+    } catch (e) {
+      console.warn('Migração de credencial adiada para ' + alvo + ': ' + e.message);
+    }
+  }
   return { ok: true, usuario: usuario };
 }
 
@@ -7227,7 +7335,7 @@ function gravarLastroSessao_(token, email) {
   try {
     PropertiesService.getScriptProperties().setProperty(
       chaveLastroSessao_(token),
-      JSON.stringify({ email: email, exp: Date.now() + TEMPO_SESSAO_SEGUNDOS * 1000 }));
+      JSON.stringify({ email: email, exp: Date.now() + TEMPO_SESSAO_SEGUNDOS * 1000, inicio: Date.now() }));
   } catch (e) { /* lastro e melhoria, nao pode derrubar o login */ }
 }
 
@@ -7260,6 +7368,7 @@ function sessaoDoLastro_(token) {
     telas: TELAS_POR_PERFIL[atual.perfil] || [],
     trocarSenha: atual.trocarSenha === true,
     authVersion: Number(atual.authVersion || 1),
+    inicio: Number(dados.inicio) || 0,
   };
 }
 
@@ -7284,7 +7393,8 @@ function criarSessaoWeb_(usuario) {
   const sessao = {
     email: usuario.email, nome: usuario.nome, perfil: usuario.perfil,
     telas: TELAS_POR_PERFIL[usuario.perfil] || [], trocarSenha: usuario.trocarSenha === true,
-    authVersion: versaoSessaoUsuario_(usuario.email)
+    authVersion: versaoSessaoUsuario_(usuario.email),
+    inicio: Date.now()
   };
   CONTEXTO_WEB_USUARIO_ = sessao;
   CacheService.getScriptCache().put(
@@ -7316,6 +7426,12 @@ function sessaoPorToken_(token) {
     sessao = sessaoDoLastro_(token);
     if (!sessao) throw new Error('Sua sessão expirou. Entre novamente no sistema.');
     cache.put(chave, JSON.stringify(sessao), TEMPO_SESSAO_SEGUNDOS);   // reidrata
+  }
+
+  if (sessao.inicio && Date.now() - Number(sessao.inicio) > TEMPO_MAXIMO_SESSAO_MS) {
+    cache.remove(chave);
+    removerLastroSessao_(token);
+    throw new Error('Sua sessão expirou. Entre novamente no sistema.');
   }
 
   // Revalida o cadastro com ACL de curta duração. Evita reler Usuários a cada tela.
@@ -7382,14 +7498,21 @@ function webTrocarMinhaSenha(token, senhaAtual, novaSenha) {
   if (String(novaSenha) === String(senhaAtual || '')) {
     return { ok: false, mensagem: 'A nova senha precisa ser diferente da senha temporária/atual.' };
   }
+  if (Number(estadoFalhaLogin_(sessao.email).tentativas || 0) >= MAX_TENTATIVAS_LOGIN_) {
+    return { ok: false, mensagem: 'Muitas tentativas inválidas. Aguarde alguns minutos e tente novamente.' };
+  }
   const usuario = buscarUsuarioPorEmail_(sessao.email);
-  if (!usuario || hashSenha_(senhaAtual, usuario.salt) !== usuario.senhaHash) {
+  if (!usuario || !conferirSenha_(senhaAtual, usuario.salt, usuario.senhaHash)) {
+    // Conta como falha de login: impede adivinhar a senha atual por aqui sem limite.
+    registrarFalhaLogin_(sessao.email, true);
     return { ok: false, mensagem: 'Senha atual incorreta.' };
+  }
+  if (String(novaSenha).length > 128) {
+    return { ok: false, mensagem: 'A nova senha pode ter no máximo 128 caracteres.' };
   }
   const novoSalt = Utilities.getUuid();
   const sheet = aba_(ABAS.USUARIOS);
-  sheet.getRange(usuario.linha, 4).setValue(novoSalt);
-  sheet.getRange(usuario.linha, 5).setValue(hashSenha_(novaSenha, novoSalt));
+  gravarCredencial_(sessao.email, novoSalt, gerarHashSenha_(novaSenha, novoSalt), usuario.linha);
   sheet.getRange(usuario.linha, 8).setValue('NAO');
   const novaVersaoSessao = incrementarVersaoSessaoUsuario_(sessao.email);
 
@@ -7433,8 +7556,8 @@ function webSalvarUsuario(token, dados) {
   const existente = emailOriginal ? buscarUsuarioPorEmail_(emailOriginal) : buscarUsuarioPorEmail_(email);
   if (emailOriginal && !existente) return { ok: false, mensagem: 'O usuário original não foi localizado. Atualize a lista antes de salvar.' };
   let linha = existente ? existente.linha : sheet.getLastRow() + 1;
-  let salt = existente ? existente.salt : Utilities.getUuid();
-  let senhaHash = existente ? existente.senhaHash : '';
+  let salt = '';
+  let senhaHash = '';
   let senhaTemporaria = '';
   let trocarSenha = existente && existente.trocarSenha ? 'SIM' : 'NAO';
 
@@ -7445,7 +7568,7 @@ function webSalvarUsuario(token, dados) {
     senhaDefinidaPeloAdmin = validacaoSenha.fornecida === true;
     senhaTemporaria = senhaDefinidaPeloAdmin ? validacaoSenha.senha : gerarSenhaTemporaria_();
     salt = Utilities.getUuid();
-    senhaHash = hashSenha_(senhaTemporaria, salt);
+    senhaHash = gerarHashSenha_(senhaTemporaria, salt);
     trocarSenha = 'SIM';
   }
 
@@ -7465,8 +7588,18 @@ function webSalvarUsuario(token, dados) {
     }
   }
 
+  // Nova senha: credencial vai para as Properties ANTES de a linha existir, para
+  // que o usuário nunca apareça ativo sem senha válida.
+  if (senhaHash) gravarCredencial_(email, salt, senhaHash);
+  else if (existente && existente.credencialNaPlanilha) {
+    // Cadastro antigo sem senha nova: migra a credencial que ainda está na planilha.
+    gravarCredencial_(email, existente.salt,
+      hashSenhaEhLegado_(existente.senhaHash) ? fortalecerHashLegado_(existente.senhaHash, existente.salt)
+        : existente.senhaHash);
+  }
+  // Salt/hash nunca mais são escritos na planilha (colunas 4 e 5 ficam vazias).
   sheet.getRange(linha, 1, 1, 8).setValues([[
-    email, nomeUsuario, perfil, salt, senhaHash,
+    email, nomeUsuario, perfil, '', '',
     dados.ativo === false ? 'NAO' : 'SIM', observacaoUsuario, trocarSenha
   ]]);
   const mudouPermissao = !existente || existente.perfil !== perfil || existente.ativo !== novoAtivo;
@@ -7541,6 +7674,9 @@ function webExcluirUsuario(token, email, confirmacao) {
     return { ok: false, mensagem: 'A exclusão foi revertida porque as proteções não puderam ser sincronizadas: ' + e.message };
   }
 
+  // Só depois que a exclusão está confirmada: se o e-mail for recadastrado
+  // direto na planilha, a senha antiga NÃO volta a valer.
+  removerCredencial_(alvo);
   registrarLog_('Excluir usuário', admin.email + ' → ' + alvo + ' • ' + usuario.perfil);
   return {
     ok: true,
@@ -7570,8 +7706,9 @@ function webExcluirUsuario(token, email, confirmacao) {
 
 /** Telas que o app aceita como ponto de entrada (?p=...). */
 const TELAS_WEB = ['inicio', 'lancar', 'lancamentos', 'bomba', 'consulta', 'relatorios', 'resumo', 'rateio',
-  'orcamento', 'veiculos', 'fornecedores', 'centros', 'pendencias', 'depreciacao', 'paletes', 'ipva', 'fechamento',
-  'saude', 'config', 'usuarios', 'log'];
+  'orcamento', 'veiculos', 'fornecedores', 'centros', 'pendencias', 'depreciacao', 'paletes', 'pedagio',
+  'ipva', 'fechamento', 'arquivo',
+  'saude', 'config', 'usuarios', 'log', 'preventiva', 'arquivo'];
 
 function doGet(e) {
   const pedida = (e && e.parameter && e.parameter.p) || 'inicio';
@@ -7581,6 +7718,11 @@ function doGet(e) {
   return template.evaluate()
     .setTitle('Sistema de Frota')
     .addMetaTag('viewport', 'width=device-width, initial-scale=1');
+}
+
+// getRawContent: os parciais do App são JS/CSS puros e não podem ser avaliados como template.
+function include(nome) {
+  return HtmlService.createTemplateFromFile(nome).getRawContent();
 }
 
 /** Verifica se o sistema já foi instalado (o app depende das abas de dados). */
@@ -7765,6 +7907,11 @@ function webContextoLancamento(token, placa) {
     placa: resolvido.veiculo.placa,
     centro: centro,
     permiteCombustivel: centroPermiteCombustivel_(centro),
+    // Carreta (21_SemKm): a tela esconde o campo KM.
+    semKm: mapaSemKm_()[alvo] === true,
+    // Alerta de revisao na hora de lancar (20_Preventiva). Falha aqui nao
+    // pode impedir o lancamento: o alerta e um extra.
+    preventiva: preventivaDoVeiculoSeguro_(alvo),
     ultimaLeitura: ultimaLeituraOdometro_(alvo),
     // Vai junto para a tela avisar ANTES de a pessoa clicar em gravar, sem
     // uma segunda ida. O servidor recalcula e recusa de qualquer jeito: a
@@ -8348,6 +8495,16 @@ const CATALOGO_RELATORIOS = {
     somenteApp: true,
   },
 
+  'Extrato do Arla 32': {
+    descricao: 'Cada abastecimento de Arla 32 (interno e externo), o consolidado por veículo ' +
+      'com o Arla como % do diesel — o normal é 3% a 5% — e o movimento do tanque de Arla. ' +
+      'Sem datas, mostra o período aberto.',
+    somenteApp: true,
+    fonte: 'lancamentos',
+    filtros: ['centroLancamento', 'categoriaLancamento', 'veiculoLancamento'],
+    colunas: [],
+  },
+
   'Aferições de estoque do tanque': {
     descricao: 'Cada medição do tanque que corrigiu o saldo: data, produto, diferença em ' +
       'litros, valor e a justificativa de quem fez.',
@@ -8448,6 +8605,15 @@ const CATALOGO_RELATORIOS = {
     ],
   },
 
+  'Renovação da frota (custo de manter)': {
+    descricao: 'Quais veículos já custam mais para manter do que deveriam. Compara os ' +
+      'últimos 12 meses com os 12 anteriores e com a mediana da categoria (manutenção ' +
+      'por km, custo por km, reformas e consumo) e aponta quem avaliar para troca, com o motivo.',
+    somenteApp: true,
+    fonte: 'lancamentos',
+    filtros: ['centro', 'categoria', 'veiculoResumo'],
+    colunas: [],
+  },
   'Ranking de custo por KM': {
     descricao: 'Do mais caro para o mais barato por quilômetro rodado.',
     fonte: 'resumo',
@@ -8873,7 +9039,8 @@ function textoPermite_(valor) {
 }
 
 /**
- * Lojas que nascem sem combustivel na instalacao: 01 a 19 e CB01 a CB10.
+ * Lojas que nascem sem combustivel na instalacao: 02 a 19 e CB01 a CB10.
+ * A Loja 01 abastece desde a V4.52 (pedido da operacao).
  *
  * Le o NUMERO do nome, em vez de comparar texto, porque "Loja 01",
  * "LOJA 1 - Tubarao" e "01" sao a mesma loja escrita de tres jeitos — e
@@ -8885,8 +9052,57 @@ function centroSemCombustivelPorPadrao_(nome) {
   const cb = t.match(/^CB\s*0*(\d{1,2})\b/);
   if (cb) return Number(cb[1]) >= 1 && Number(cb[1]) <= 10;
   const loja = t.match(/^(?:LOJA\s*)?0*(\d{1,2})\b/);
-  if (loja) return Number(loja[1]) >= 1 && Number(loja[1]) <= 19;
+  if (loja) return Number(loja[1]) >= 2 && Number(loja[1]) <= 19;
   return false;
+}
+
+const PROP_LOJA01_LIBERADA_ = 'MIGRACAO_V452_LOJA01_COMBUSTIVEL';
+
+/** A Loja 01 (nao a CB01) pelo numero, como em centroSemCombustivelPorPadrao_. */
+function ehLoja01_(nome) {
+  const t = String(nome == null ? '' : nome).trim().toUpperCase()
+    .normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  const m = t.match(/^(?:LOJA\s*)?0*(\d{1,2})\b/);
+  return !!m && Number(m[1]) === 1;
+}
+
+/**
+ * V4.52: libera o combustivel da Loja 01, UMA vez.
+ *
+ * O Instalar roda a cada versao; se rodasse sempre, quem bloqueasse a loja
+ * de novo pela tela de Centros veria a escolha desfeita na atualizacao
+ * seguinte. A marca em Propriedades garante que so a primeira vez age.
+ */
+function liberarCombustivelLoja01_() {
+  exigirExecucaoMutacao_();
+  const props = PropertiesService.getDocumentProperties();
+  if (props.getProperty(PROP_LOJA01_LIBERADA_)) return 0;
+  const sheet = ss_().getSheetByName(ABAS.CENTROS);
+  let liberadas = 0;
+  if (sheet && sheet.getLastRow() >= 2) {
+    const n = sheet.getLastRow() - 1;
+    const nomes = sheet.getRange(2, COL_CENTRO.NOME, n, 1).getValues();
+    const valores = sheet.getRange(2, COL_CENTRO.COMBUSTIVEL, n, 1).getValues();
+    // Uma escrita só, com a coluna inteira: escrever célula a célula é o custo
+    // mais caro do Apps Script, e o laço aqui percorre o cadastro inteiro.
+    const nomesLiberados = [];
+    nomes.forEach(function (l, i) {
+      if (!ehLoja01_(l[0])) return;
+      if (textoPermite_(valores[i][0]) && String(valores[i][0] || '').trim() !== '') return;
+      valores[i][0] = 'SIM';
+      liberadas++;
+      nomesLiberados.push(String(l[0]).trim());
+    });
+    if (liberadas) {
+      sheet.getRange(2, COL_CENTRO.COMBUSTIVEL, n, 1).setValues(valores);
+      registrarLog_('Combustível por loja',
+        nomesLiberados.join(', ') + ' = SIM (liberada na unificação V5.0)');
+      CENTROS_EXEC_CACHE_ = null;
+      CENTROS_COMBUSTIVEL_EXEC_ = null;
+    }
+  }
+  props.setProperty(PROP_LOJA01_LIBERADA_, new Date().toISOString());
+  return liberadas;
 }
 
 /** Mapa chaveCentro_ -> permite combustivel, montado uma vez por execucao. */
@@ -9095,8 +9311,8 @@ function montarCentralOperacional_() {
   sheet.getRange('A14').setValue('Natureza oficina').setFontWeight('bold');
   sheet.getRange('B14:D14').merge();
   sheet.getRange(CENTRAL_CEL_.NATUREZA_OFICINA).setDataValidation(
-    SpreadsheetApp.newDataValidation().requireValueInList(NATUREZAS_OFICINA, true).setAllowInvalid(false)
-      .setHelpText('Obrigatório para despesas de Oficina.').build());
+    SpreadsheetApp.newDataValidation().requireValueInList(NATUREZAS_OFICINA.concat(NATUREZAS_PNEU), true).setAllowInvalid(false)
+      .setHelpText('Oficina: natureza do gasto. Pneus: Pneu novo ou Pneu recapado.').build());
   sheet.getRange('E14').setValue('Peça / serviço').setFontWeight('bold');
   sheet.getRange('F14:G14').merge();
   sheet.getRange('H13').setValue('Abastecimento').setFontWeight('bold');
@@ -9334,7 +9550,8 @@ function onEdit(e) {
     const nomeAba = sheet.getName();
     if ([ABAS.PARAMETROS, ABAS.VEICULOS, ABAS.CENTROS, ABAS.LANCAMENTOS, ABAS.ODOMETRO, ABAS.USUARIOS,
          ABAS.RATEIO_MENSAL, ABAS.ORCAMENTO,
-         ABAS.DEPRECIACAO_MENSAL, ABAS.PALETES_MENSAL].indexOf(nomeAba) !== -1) {
+         ABAS.DEPRECIACAO_MENSAL, ABAS.PALETES_MENSAL,
+         ABAS.PLANO_MANUTENCAO, ABAS.MANUTENCOES_REALIZADAS].indexOf(nomeAba) !== -1) {
       invalidarCacheInicio_();
       invalidarCacheSaude_();
     }
@@ -9426,58 +9643,19 @@ function onEdit(e) {
       // em qualquer edição, desfazendo em silêncio o que o ADMIN configurou.
       if (r === LINHA_PARAM_INICIAL + 4) {
         const corte = Math.floor(Number(String(e.range.getDisplayValue() || '').replace(',', '.')));
-        if (!isFinite(corte) || corte < 1 || corte > 31) {
-          restaurarParametro_(DIA_CORTE_PADRAO_, 'DIA_FIM_PERIODO precisa ser de 1 a 31.');
-        } else {
-          sheet.getRange(LINHA_PARAM_INICIAL + 3, 2).setValue(corte >= DIA_CORTE_MES_CIVIL_ ? 1 : corte + 1);
-          // Mudar o dia de corte = voltar à regra do corte (sai das datas livres).
-          limparPeriodoLivre_();
-          PARAM_EXEC_CACHE_ = null;
-          aplicarPeriodoNaPlanilha_();
-          marcarResumoDesatualizado_();
-          try { ss_().toast('Período agora segue o dia de corte ' + corte + '. Relatórios serão recalculados.', 'Parâmetros', 8); } catch (err) {}
+        if (corte !== DIA_CORTE_PADRAO_) {
+          restaurarParametro_(DIA_CORTE_PADRAO_, 'O período é fixo: dia 1 ao último dia do mês.');
         }
       }
-      // V4.8: digitar a data direto em "Início do período" / "Fim do período" define o
-      // período com datas livres (a competência passa a ser o mês da data final).
+      // As datas do período são fórmulas derivadas do mês: edição manual é desfeita.
       const linhaPerIni = Number(PropertiesService.getDocumentProperties().getProperty('LINHA_PERIODO_INI'));
       if (linhaPerIni && (r === linhaPerIni || r === linhaPerIni + 1)) {
-        function dataDaCelula(celula) {
-          const v = celula.getValue();
-          if (v instanceof Date && !isNaN(v.getTime())) return new Date(v.getFullYear(), v.getMonth(), v.getDate());
-          const m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(String(celula.getDisplayValue() || '').trim());
-          if (!m) return null;
-          const d = new Date(Number(m[3]), Number(m[2]) - 1, Number(m[1]));
-          return d.getDate() === Number(m[1]) ? d : null;
-        }
-        const ini = dataDaCelula(sheet.getRange(linhaPerIni, 2));
-        const fim = dataDaCelula(sheet.getRange(linhaPerIni + 1, 2));
-        const dias = ini && fim ? Math.round((fim - ini) / 86400000) + 1 : 0;
-        if (!ini || !fim || dias < 1 || dias > 92) {
-          PARAM_EXEC_CACHE_ = null;
-          aplicarPeriodoNaPlanilha_();
-          try {
-            ss_().toast(!ini || !fim ? 'Data inválida. Use dd/mm/aaaa.'
-              : (dias < 1 ? 'A data inicial precisa ser anterior à final.' : 'O período pode ter no máximo 92 dias.'),
-              'Período não alterado', 8);
-          } catch (err) {}
-        } else {
-          const mesNovo = Utilities.formatDate(fim, timezone_(), 'yyyy-MM');
-          gravarPeriodoLivre_(mesNovo, ini, fim);
-          sheet.getRange(LINHA_PARAM_INICIAL, 2).setNumberFormat('@').setValue(mesNovo);
-          PARAM_EXEC_CACHE_ = null;
-          aplicarPeriodoNaPlanilha_();
-          marcarResumoDesatualizado_();
-          invalidarCacheInicio_();
-          try {
-            ss_().toast('Período aberto: ' + formatarData_(ini) + ' a ' + formatarData_(fim) + ' (competência ' + mesNovo +
-              '). Os relatórios serão recalculados.', 'Período alterado', 8);
-          } catch (err) {}
-        }
+        PARAM_EXEC_CACHE_ = null;
+        aplicarPeriodoNaPlanilha_();
+        try { ss_().toast('O período é sempre o mês civil. Para trocar de mês, altere MES_REFERENCIA.', 'Período não alterado', 8); } catch (err) {}
       }
       if (r === LINHA_PARAM_INICIAL + 3) {
-        const corteAtual = Math.floor(Number(sheet.getRange(LINHA_PARAM_INICIAL + 4, 2).getValue())) || DIA_CORTE_PADRAO_;
-        e.range.setValue(corteAtual >= DIA_CORTE_MES_CIVIL_ ? 1 : corteAtual + 1);
+        e.range.setValue(1);
       }
       if (r === LINHA_PARAM_INICIAL) {
         // V4.8: o ADMIN pode trocar o período aberto direto na célula (a aba Parâmetros
@@ -11577,8 +11755,11 @@ function lerLancamentos_() {
 
 /** Estado geral do sistema, para a tela inicial do app. */
 const CACHE_INICIO_SEGUNDOS_ = 600;   // 10 min (gatilho reaquece a cada 5)
-const CACHE_INICIO_PREFIXO_ = 'DASH_INICIO_V46_';
-const CACHE_INICIO_ATUAL_ = 'DASH_INICIO_ATUAL_V46';
+// V47: chave trocada porque o cache V46 guardava o painel com o período
+// calculado pela regra antiga (02/12 a 31/12) enquanto o fechamento, que não
+// usa cache, já mostrava o mês civil (01/12 a 31/12).
+const CACHE_INICIO_PREFIXO_ = 'DASH_INICIO_V47_';
+const CACHE_INICIO_ATUAL_ = 'DASH_INICIO_ATUAL_V47';
 
 function invalidarCacheSaude_() {
   try { CacheService.getScriptCache().remove(CACHE_SAUDE_RAPIDA_); } catch (e) {}
@@ -11965,8 +12146,10 @@ function relatorioPorTipo_(tipo, centro, categoria, placa, termo, periodo) {
     case 'Veículos sem lançamento no período': return relatorioSemLancamento_(centro, categoria, placa, periodo);
     case 'Extrato do tanque': return relatorioExtratoTanque_(periodo);
     case 'Aferições de estoque do tanque': return relatorioAfericoes_(periodo);
+    case 'Extrato do Arla 32': return relatorioExtratoArla_(centro, categoria, placa, periodo);
     case 'Abastecimento e consumo': return relatorioAbastecimento_(centro, categoria, placa);
     case 'Ranking de custo por KM': return relatorioRanking_(centro, categoria, placa);
+    case 'Renovação da frota (custo de manter)': return relatorioRenovacaoFrota_(centro, categoria, placa, periodo);
     case 'IPVA por veículo': return relatorioIpva_(centro, categoria, placa);
     case 'Histórico de KM por veículo': return relatorioHistoricoKm_(centro, categoria, placa, periodo);
     case 'Manutenção realizada por veículo': return relatorioManutencaoVeiculo_(centro, categoria, placa, true, periodo);
@@ -13638,8 +13821,8 @@ function relatorioAbastecimento_(centro, categoria, placa) {
  *     subtotal por natureza dentro de cada um, que e onde aparece o padrao:
  *     tres embreagens no mesmo veiculo em seis meses.
  *
- * Pneus entra junto com oficina porque e manutencao; como o tipo nao tem campo de
- * natureza, ele recebe a natureza 'Pneus' em vez de aparecer como nao informado.
+ * Pneus entra junto com oficina porque e manutencao. A natureza dele e "Pneu novo"
+ * ou "Pneu recapado" (V4.52); lancamento antigo, sem isso, aparece como 'Pneus'.
  */
 function relatorioManutencaoVeiculo_(centro, categoria, placa, incluirPneus, periodoEscolhido) {
   const janela = intervaloDeDatas_(periodoEscolhido);
@@ -13670,8 +13853,10 @@ function relatorioManutencaoVeiculo_(centro, categoria, placa, incluirPneus, per
         itens: [], total: 0, naturezas: {} };
     }
     const valor = Number(l[L_.VALOR]) || 0;
+    // Pneus: "Pneu novo" / "Pneu recapado" quando informado; os antigos
+    // continuam como "Pneus".
     const natureza = String(l[L_.TIPO]) === 'Pneus'
-      ? 'Pneus'
+      ? (String(l[L_.NATUREZA_OFICINA] || '').trim() || 'Pneus')
       : (String(l[L_.NATUREZA_OFICINA] || '').trim() || '(não informado)');
     porPlaca[p].itens.push({ linha: l, natureza: natureza, valor: valor });
     porPlaca[p].total += valor;
@@ -14700,6 +14885,575 @@ function percentuaisDePaletes_(mesRef) {
     competencia: paletes.competencia };
 }
 
+/** Grava (substituindo) o bloco de paletes de uma competencia. */
+function gravarPaletesCompetencia_(mesRef, itens, responsavel) {
+  exigirExecucaoMutacao_();
+  const alvo = normalizarMesReferencia_(mesRef);
+  const sheet = aba_(ABAS.PALETES_MENSAL, true);
+  garantirColunas_(sheet, TOTAL_COL_PM);
+  garantirCabecalhoAba_(sheet, ABAS.PALETES_MENSAL);
+
+  const mantidas = lerPaletesMensal_().filter(function (l) {
+    let m = '';
+    try { m = normalizarMesReferencia_(l[COL_PM.COMPETENCIA - 1]); } catch (e) { return true; }
+    return m !== alvo;
+  });
+  const agora = new Date();
+  const quem = String(responsavel || emailContextoAtual_() || 'sistema');
+  const novas = itens.map(function (i) {
+    const linha = new Array(TOTAL_COL_PM).fill('');
+    linha[COL_PM.COMPETENCIA - 1] = alvo;
+    linha[COL_PM.CENTRO - 1] = i.centro;
+    linha[COL_PM.PALETES - 1] = Number(i.paletes) || 0;
+    linha[COL_PM.ATUALIZADO - 1] = agora;
+    linha[COL_PM.RESPONSAVEL - 1] = quem;
+    // Sem medicao propria, o total responde pela frota propria: e o que a
+    // colagem simples informa. Inventar zero em "terceiros" seria afirmar que
+    // nao houve terceiro, e isso ninguem mediu.
+    linha[COL_PM.PROPRIOS - 1] = i.proprios === undefined || i.proprios === null
+      ? (Number(i.paletes) || 0) : (Number(i.proprios) || 0);
+    linha[COL_PM.TERCEIROS - 1] = Number(i.terceiros) || 0;
+    linha[COL_PM.VIAGENS - 1] = Number(i.viagens) || 0;
+    linha[COL_PM.KM - 1] = Number(i.km) || 0;
+    return linha;
+  });
+
+  const todas = mantidas.concat(novas);
+  garantirLinhas_(sheet, Math.max(LINHAS_MINIMAS[ABAS.PALETES_MENSAL], todas.length + 50));
+  const ultima = sheet.getLastRow();
+  if (ultima >= 2) sheet.getRange(2, 1, ultima - 1, TOTAL_COL_PM).clearContent();
+  if (todas.length) {
+    sheet.getRange(2, 1, todas.length, TOTAL_COL_PM).setValues(todas);
+    sheet.getRange(2, COL_PM.PALETES, todas.length, 1).setNumberFormat('#,##0');
+    sheet.getRange(2, COL_PM.PROPRIOS, todas.length, 4).setNumberFormat('#,##0');
+    sheet.getRange(2, COL_PM.ATUALIZADO, todas.length, 1).setNumberFormat('dd/mm/yyyy HH:mm');
+    // Competencia como TEXTO: sem isto o Sheets le "2026-12" como data e guarda
+    // um Date. A leitura normaliza, mas gravar texto como texto evita na origem.
+    sheet.getRange(2, COL_PM.COMPETENCIA, todas.length, 1).setNumberFormat('@');
+  }
+  invalidarCachePaletesMensal_();
+  return novas.length;
+}
+
+/**
+ * Le a colagem de paletes: uma loja e uma quantidade por linha.
+ *
+ * Nao grava nada. A tela mostra o total para ser conferido contra o romaneio
+ * antes de confirmar — e o total de paletes e exatamente o tipo de numero que o
+ * operador sabe de cabeca, entao conferir custa nada e pega tudo.
+ */
+function analisarImportacaoPaletes_(texto) {
+  const cadastrados = percentuaisDosCentros_();
+  const itens = [];
+  const semCadastro = [];
+  const ignoradas = [];
+  const vistos = {};
+  String(texto == null ? '' : texto).split(/\r?\n/).forEach(function (bruta) {
+    const linha = String(bruta || '').trim();
+    if (!linha) return;
+    // Aceita TAB (colagem de planilha) e ponto e virgula. A virgula nao serve
+    // como separador: ela e separador DECIMAL em pt-BR, e "Loja 08,50" seria
+    // partido no lugar errado.
+    const partes = linha.split(/\t|;/).map(function (c) { return String(c).trim(); });
+    if (partes.length < 2) { ignoradas.push(linha); return; }
+    const nome = normalizarCentroCusto_(partes[0].replace(/\s+/g, ' '));
+    const qtd = valorImportadoParaNumero_(partes[partes.length - 1]);
+    if (!nome || qtd === null || !(qtd >= 0)) { ignoradas.push(linha); return; }
+    if (!cadastrados[nome]) { semCadastro.push(nome); return; }
+    if (vistos[nome] !== undefined) {
+      // Duas linhas da mesma loja SOMAM: quem envia em dois romaneios cola duas
+      // linhas, e pegar uma so perderia metade da carga dela.
+      itens[vistos[nome]].paletes += qtd;
+      return;
+    }
+    vistos[nome] = itens.length;
+    itens.push({ centro: nome, paletes: qtd });
+  });
+  return {
+    itens: itens,
+    quantidade: itens.length,
+    total: itens.reduce(function (t, i) { return t + i.paletes; }, 0),
+    semCadastro: semCadastro.filter(function (n, i, a) { return a.indexOf(n) === i; }),
+    ignoradas: ignoradas,
+  };
+}
+
+/** Teto de linhas lidas da planilha de origem. Romaneio nao tem 5.000 lojas. */
+const LIMITE_LINHAS_PLANILHA_PALETES_ = 5000;
+
+/**
+ * Acha a coluna da loja e a da quantidade pelo CABECALHO.
+ *
+ * Um romaneio de WMS vem com dez colunas e o cabecalho nem sempre na linha 1.
+ * Exigir "coluna A e coluna B" obrigaria o usuario a editar o arquivo antes —
+ * e arquivo editado a mao antes de importar e onde entra o erro que ninguem ve.
+ *
+ * As duas colunas tem de estar na MESMA linha. Achar "loja" na linha 2 e
+ * "paletes" na linha 7 nao e um cabecalho: e coincidencia, e seguir com isso
+ * leria duas colunas que nao se correspondem.
+ */
+function colunasDePaletes_(valores) {
+  const reLoja = /\b(loja|centro|destino|filial|unidade|cliente)\b/i;
+  const reQtd = /(palete|pallet|quantidade|\bqtde?\b|\bqt\b|volume)/i;
+  const ate = Math.min(valores.length, 15);
+  for (let i = 0; i < ate; i++) {
+    let loja = -1, qtd = -1;
+    for (let j = 0; j < valores[i].length; j++) {
+      const texto = String(valores[i][j] == null ? '' : valores[i][j]).trim();
+      if (!texto) continue;
+      if (loja === -1 && reLoja.test(texto)) loja = j;
+      else if (qtd === -1 && reQtd.test(texto)) qtd = j;
+    }
+    if (loja !== -1 && qtd !== -1) {
+      return { loja: loja, qtd: qtd, cabecalho: i, detectado: true,
+        rotuloLoja: String(valores[i][loja]).trim(), rotuloQtd: String(valores[i][qtd]).trim() };
+    }
+  }
+  // Sem cabecalho reconhecido: A e B, e a previa DIZ que foi palpite.
+  return { loja: 0, qtd: 1, cabecalho: -1, detectado: false, rotuloLoja: '', rotuloQtd: '' };
+}
+
+/**
+ * Quantidade de uma celula.
+ *
+ * Celula que JA e numero vem como numero — sem passar pela heuristica de
+ * separador decimal. Ela existe para TEXTO colado, e aplicada a um numero de
+ * verdade ela erra: 1.234 gravado como numero viraria 1234, porque tres casas
+ * depois do ponto parecem separador de milhar.
+ */
+function quantidadeDeCelula_(celula) {
+  if (typeof celula === 'number') return isFinite(celula) ? celula : null;
+  return valorImportadoParaNumero_(celula);
+}
+
+/** Linha de total/subtotal, que nao e loja. */
+function ehLinhaDeTotal_(texto) {
+  return /^(total|totais|soma|subtotal|geral|total\s+geral)\b/i.test(String(texto || '').trim());
+}
+
+/** Texto comparavel: sem acento, sem maiuscula, espacos colapsados. */
+function chaveTextoSimples_(valor) {
+  return String(valor == null ? '' : valor).normalize('NFD')
+    .replace(/[̀-ͯ]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
+}
+
+/**
+ * Converte o codigo de loja do arquivo no nome do centro de custo.
+ *
+ * O arquivo identifica a loja por CODIGO (L01, CB08) e o cadastro por NOME
+ * ("Loja 01", "COMBO 08"). A coluna de nome do arquivo nao serve de chave: ela
+ * traz "Loja 1" e "CB8", que nao casam com "Loja 01" nem com "COMBO 08".
+ *
+ * A regra e do arquivo do usuario, nao uma lei do sistema — por isso tenta
+ * varias formas e, se nenhuma casar, devolve null para a loja aparecer na lista
+ * de recusadas, em vez de ser adivinhada.
+ */
+function centroDoCodigoDeLoja_(codigo, nomeNoArquivo, cadastrados) {
+  const porChave = {};
+  Object.keys(cadastrados || {}).forEach(function (nome) { porChave[chaveCentro_(nome)] = nome; });
+
+  const candidatos = [];
+  const bruto = String(codigo == null ? '' : codigo).trim();
+  const m = /^(L|CB)\s*0*(\d{1,3})$/i.exec(bruto);
+  if (m) {
+    const n = ('0' + m[2]).slice(-2);
+    candidatos.push((m[1].toUpperCase() === 'L' ? 'Loja ' : 'COMBO ') + n);
+  }
+  if (bruto) candidatos.push(bruto);
+  if (nomeNoArquivo) candidatos.push(String(nomeNoArquivo).trim());
+
+  for (let i = 0; i < candidatos.length; i++) {
+    const achado = porChave[chaveCentro_(candidatos[i])];
+    if (achado) return achado;
+  }
+  return null;
+}
+
+/**
+ * O layout "uma linha por loja, colunas nomeadas" — o do arquivo do usuario.
+ *
+ * Ele tem o que a colagem simples nao tem: paletes da frota PROPRIA e de
+ * TERCEIROS separados, viagens e KM. Ler so uma coluna de total jogaria fora
+ * justamente a separacao que ele quer para comparar frota propria com a
+ * transportadora.
+ *
+ * Devolve null quando o cabecalho nao e este — e ai quem chama cai no leitor
+ * simples de duas colunas.
+ */
+function lerLayoutViagensPorLoja_(valores) {
+  const ate = Math.min(valores.length, 12);
+  for (let i = 0; i < ate; i++) {
+    const mapa = {};
+    for (let j = 0; j < valores[i].length; j++) {
+      const chave = chaveTextoSimples_(valores[i][j]);
+      if (chave && mapa[chave] === undefined) mapa[chave] = j;
+    }
+    const codigo = mapa['codigo'];
+    const total = mapa['paletes total'];
+    // Exige CODIGO e PALETES TOTAL na MESMA linha. Qualquer um dos dois
+    // sozinho e coincidencia, e seguir com isso leria colunas que nao se
+    // correspondem.
+    if (codigo === undefined || total === undefined) continue;
+    return {
+      cabecalho: i,
+      codigo: codigo,
+      total: total,
+      nome: mapa['loja'],
+      proprios: mapa['paletes propria'],
+      terceiros: mapa['paletes vieira'] !== undefined ? mapa['paletes vieira'] : mapa['paletes terceiros'],
+      viagens: mapa['viagens contadas total'] !== undefined
+        ? mapa['viagens contadas total'] : mapa['viagens'],
+      km: mapa['km total'],
+    };
+  }
+  return null;
+}
+
+/**
+ * Escolhe a aba a ler quando o usuario nao informa uma.
+ *
+ * A PRIMEIRA aba do arquivo dele e um layout lado a lado com seis blocos, que
+ * nenhum leitor entende; a aba util esta no fim. Pegar "a primeira" leria o
+ * arquivo errado em silencio, que e o pior desfecho possivel numa importacao.
+ */
+function escolherAbaPaletes_(origem) {
+  const folhas = origem.getSheets();
+  for (let i = 0; i < folhas.length; i++) {
+    const f = folhas[i];
+    const ultima = Math.min(f.getLastRow(), 12);
+    if (ultima < 1) continue;
+    const amostra = f.getRange(1, 1, ultima, Math.max(f.getLastColumn(), 2)).getValues();
+    if (lerLayoutViagensPorLoja_(amostra)) return f;
+  }
+  return folhas[0];
+}
+
+/**
+ * Le os paletes de OUTRA planilha do Drive. Nao grava nada.
+ *
+ * Mesmo caminho do "Importar MAPA antigo": o arquivo vai para o Drive
+ * convertido em Planilha Google e o usuario cola o link. Melhor que upload pelo
+ * navegador — sem limite de tamanho da pagina, e fica registrado qual arquivo
+ * foi usado.
+ */
+function lerPlanilhaPaletes_(link, nomeAba) {
+  const id = extrairIdPlanilha_(link);
+  if (!id) {
+    return { ok: false, mensagem: 'Não consegui identificar a planilha nesse link. ' +
+      'Cole o endereço completo do Drive, ou só o ID.' };
+  }
+  let origem;
+  try { origem = SpreadsheetApp.openById(id); }
+  catch (e) {
+    return { ok: false, mensagem: 'Não consegui abrir essa planilha: ' + e.message +
+      ' Confira se ela está no Drive, convertida para Planilhas Google, e se você tem acesso.' };
+  }
+  const abas = origem.getSheets().map(function (a) { return a.getName(); });
+  const sheet = nomeAba ? origem.getSheetByName(nomeAba) : escolherAbaPaletes_(origem);
+  if (!sheet) {
+    return { ok: false, abas: abas,
+      mensagem: 'A planilha não tem aba chamada "' + nomeAba + '". Abas disponíveis: ' +
+        abas.join(', ') + '.' };
+  }
+  const ultima = Math.min(sheet.getLastRow(), LIMITE_LINHAS_PLANILHA_PALETES_);
+  if (ultima < 1) {
+    return { ok: false, abas: abas, aba: sheet.getName(),
+      mensagem: 'A aba "' + sheet.getName() + '" está vazia.' };
+  }
+  const valores = sheet.getRange(1, 1, ultima, Math.max(sheet.getLastColumn(), 2)).getValues();
+  const rico = lerLayoutViagensPorLoja_(valores);
+  const col = rico ? null : colunasDePaletes_(valores);
+
+  const cadastrados = percentuaisDosCentros_();
+  const itens = [];
+  const vistos = {};
+  const semCadastro = [];
+  const ignoradas = [];
+  const inicio = (rico ? rico.cabecalho : col.cabecalho) + 1;
+  function numeroDa(linha, indice) {
+    if (indice === undefined || indice === null) return 0;
+    const n = quantidadeDeCelula_(linha[indice]);
+    return n === null ? 0 : n;
+  }
+  for (let i = inicio; i < valores.length; i++) {
+    const linha = valores[i];
+    const bruto = String(linha[rico ? rico.codigo : col.loja] == null
+      ? '' : linha[rico ? rico.codigo : col.loja]).trim();
+    const rotulo = rico && rico.nome !== undefined ? String(linha[rico.nome] || '').trim() : bruto;
+    if (!bruto && !rotulo) continue;
+    if (ehLinhaDeTotal_(bruto) || ehLinhaDeTotal_(rotulo)) continue;
+    const qtd = quantidadeDeCelula_(linha[rico ? rico.total : col.qtd]);
+    if (qtd === null || !(qtd >= 0)) { ignoradas.push(rotulo || bruto); continue; }
+    const nome = rico
+      ? centroDoCodigoDeLoja_(bruto, rotulo, cadastrados)
+      : (cadastrados[normalizarCentroCusto_(bruto.replace(/\s+/g, ' '))]
+        ? normalizarCentroCusto_(bruto.replace(/\s+/g, ' ')) : null);
+    if (!nome) { semCadastro.push(rotulo || bruto); continue; }
+    const dados = {
+      centro: nome,
+      paletes: qtd,
+      proprios: rico ? numeroDa(linha, rico.proprios) : qtd,
+      terceiros: rico ? numeroDa(linha, rico.terceiros) : 0,
+      viagens: rico ? numeroDa(linha, rico.viagens) : 0,
+      km: rico ? numeroDa(linha, rico.km) : 0,
+    };
+    // A mesma loja em varias linhas SOMA: romaneio por viagem traz a loja uma
+    // vez por viagem, e pegar so a primeira perderia o resto da carga dela.
+    if (vistos[nome] !== undefined) {
+      const alvo = itens[vistos[nome]];
+      ['paletes', 'proprios', 'terceiros', 'viagens', 'km'].forEach(function (c) {
+        alvo[c] += dados[c];
+      });
+      continue;
+    }
+    vistos[nome] = itens.length;
+    itens.push(dados);
+  }
+  return {
+    ok: true,
+    id: id,
+    abas: abas,
+    aba: sheet.getName(),
+    linhasLidas: valores.length,
+    truncada: sheet.getLastRow() > LIMITE_LINHAS_PLANILHA_PALETES_,
+    layout: rico ? 'viagens-por-loja' : 'duas-colunas',
+    colunas: rico
+      ? { detectado: true, rotuloLoja: 'Código', rotuloQtd: 'Paletes total', cabecalho: rico.cabecalho }
+      : col,
+    proprios: itens.reduce(function (t, i) { return t + i.proprios; }, 0),
+    terceiros: itens.reduce(function (t, i) { return t + i.terceiros; }, 0),
+    itens: itens,
+    quantidade: itens.length,
+    total: itens.reduce(function (t, i) { return t + i.paletes; }, 0),
+    semCadastro: semCadastro.filter(function (n, i, a) { return a.indexOf(n) === i; }),
+    ignoradas: ignoradas.slice(0, 30),
+    totalIgnoradas: ignoradas.length,
+  };
+}
+
+/**
+ * Primeiro passo: le e devolve o que SERIA gravado.
+ *
+ * A colagem dispensa previa porque o usuario ve o que colou. Um arquivo, nao:
+ * ele nao sabe qual coluna o sistema leu nem quantas linhas entenderam. Sem a
+ * previa, a deteccao de coluna erraria calada e o rateio inteiro sairia errado
+ * a partir de um numero que ninguem conferiu.
+ */
+function webPaletesAnalisarPlanilha(token, link, nomeAba) {
+  autorizarContextoWeb_(token, 'ADMIN');
+  const r = lerPlanilhaPaletes_(link, nomeAba);
+  if (!r.ok) return r;
+  return {
+    ok: true,
+    aba: r.aba,
+    abas: r.abas,
+    quantidade: r.quantidade,
+    total: r.total,
+    colunas: r.colunas,
+    truncada: r.truncada,
+    linhasLidas: r.linhasLidas,
+    amostra: r.itens.slice(0, 10),
+    semCadastro: r.semCadastro.slice(0, 30),
+    totalSemCadastro: r.semCadastro.length,
+    ignoradas: r.ignoradas,
+    totalIgnoradas: r.totalIgnoradas,
+  };
+}
+
+/** Segundo passo: grava e aplica no rateio, depois de o usuario ver o total. */
+function webPaletesImportarPlanilha(token, link, nomeAba, mesRef) {
+  autorizarContextoWeb_(token, 'ADMIN');
+  const alvo = normalizarMesReferencia_(mesRef || param_('MES_REFERENCIA'));
+  const r = lerPlanilhaPaletes_(link, nomeAba);
+  if (!r.ok) return r;
+  if (!r.itens.length) {
+    return { ok: false, mensagem: 'Nenhuma linha da planilha casou com o cadastro de lojas. ' +
+      (r.colunas.detectado
+        ? 'Li a coluna "' + r.colunas.rotuloLoja + '" como loja.'
+        : 'Não reconheci o cabeçalho e li a coluna A como loja.'),
+      recusados: r.semCadastro.slice(0, 30) };
+  }
+  const efeito = aplicarPaletesNaCompetencia_(alvo, r.itens, 'planilha ' + r.id + ' / ' + r.aba);
+  return {
+    ok: true,
+    gravados: r.itens.length,
+    total: r.total,
+    recusados: r.semCadastro.slice(0, 30),
+    totalRecusados: r.semCadastro.length,
+    mensagem: r.itens.length + ' loja(s) e ' + numBR_(r.total, 0) + ' palete(s) importados da aba "' +
+      r.aba + '" para ' + alvo + '.' + textoMudancaRateio_(efeito.rateio) +
+      (r.semCadastro.length ? ' ' + r.semCadastro.length + ' loja(s) fora do cadastro não entraram.' : '') +
+      (r.truncada ? ' ATENÇÃO: a planilha tem mais de ' + LIMITE_LINHAS_PLANILHA_PALETES_ +
+        ' linhas e só as primeiras foram lidas.' : ''),
+    dados: webPaletes(token, alvo),
+  };
+}
+
+function webPaletes(token, mesRef) {
+  exigirPerfilToken_(token, PERFIS_ACESSO);
+  const corrente = normalizarMesReferencia_(param_('MES_REFERENCIA'));
+  const alvo = normalizarMesReferencia_(mesRef || corrente);
+  const paletes = paletesDaCompetencia_(alvo);
+  const porCentro = {};
+  paletes.itens.forEach(function (i) { porCentro[i.centro] = i.paletes; });
+  const cadastrados = percentuaisDosCentros_();
+  const base = centrosBaseDoRateio_();
+  const vigente = percentuaisDaCompetencia_(alvo);
+
+  const itens = Object.keys(cadastrados).sort().map(function (centro) {
+    return {
+      centro: centro,
+      paletes: porCentro[centro] === undefined ? '' : porCentro[centro],
+      recebe: cadastrados[centro].recebe,
+      base: base.indexOf(centro) !== -1,
+      percentualVigente: ((vigente.percentuais[centro] || { percentual: 0 }).percentual) * 100,
+    };
+  });
+  const previsao = percentuaisDePaletes_(alvo);
+  return {
+    competencia: alvo,
+    corrente: corrente,
+    competencias: competenciasDisponiveis_(),
+    editavel: alvo >= corrente,
+    itens: itens,
+    total: paletes.total,
+    proprios: paletes.proprios,
+    terceiros: paletes.terceiros,
+    origemPercentual: vigente.origem,
+    // O percentual que SAIRIA dos paletes, sem gravar nada: a tela compara com o
+    // vigente antes de o usuario aplicar.
+    previsao: previsao.ok ? previsao.itens.map(function (i) {
+      return { centro: i.centro, percentual: i.percentual * 100 };
+    }) : null,
+    previsaoMensagem: previsao.ok ? '' : previsao.mensagem,
+    fora: previsao.fora || [],
+    colunas: [col_('Centro de Custo'), col_('Paletes', 'numero'),
+      col_('% vigente', 'decimal'), col_('% pelos paletes', 'decimal')],
+    linhas: itens.map(function (i) {
+      const p = previsao.ok
+        ? (previsao.itens.filter(function (x) { return x.centro === i.centro; })[0] || { percentual: 0 })
+        : null;
+      return [i.centro, i.paletes === '' ? null : i.paletes, i.percentualVigente,
+        p ? p.percentual * 100 : null];
+    }),
+  };
+}
+
+/**
+ * Grava os paletes e JA aplica no rateio.
+ *
+ * Mesma decisao da importacao de depreciacao: gravar o numero e deixar o efeito
+ * para um segundo clique produz o estado em que o dado esta na planilha e o
+ * sistema nao sabe dele. Aqui isso seria pior, porque o rateio antigo continuaria
+ * valendo e ninguem perceberia.
+ *
+ * Em troca, a resposta diz exatamente o que se mexeu, loja por loja: redistribuir
+ * o custo do deposito entre as lojas e efeito grande para vir de uma colagem, e o
+ * operador tem de ver o de-para na hora, nao no fechamento.
+ */
+function aplicarPaletesNaCompetencia_(alvo, itens, rotulo) {
+  gravarPaletesCompetencia_(alvo, itens, emailContextoAtual_());
+  registrarLog_('Paletes da competência ' + alvo, rotulo + ' • ' + itens.length +
+    ' loja(s) • ' + numBR_(itens.reduce(function (t, i) { return t + (Number(i.paletes) || 0); }, 0), 0) +
+    ' palete(s)');
+  const calculo = percentuaisDePaletes_(alvo);
+  if (!calculo.ok) return { ok: true, aplicado: false, calculo: calculo, rateio: null };
+  const rateio = salvarRateioLote_(alvo, calculo.itens.map(function (i) {
+    return { centro: i.centro, percentual: i.percentual, recebe: i.recebe };
+  }), 'paletes da competência');
+  return { ok: true, aplicado: rateio.ok === true, calculo: calculo, rateio: rateio };
+}
+
+/** Resume o de-para do rateio para a mensagem, sem despejar 160 lojas. */
+function textoMudancaRateio_(rateio) {
+  if (!rateio) return '';
+  if (!rateio.ok) return ' O rateio NÃO foi atualizado: ' + rateio.mensagem;
+  if (!rateio.mudancas.length) return ' O rateio já estava igual ao que os paletes indicam.';
+  const grandes = rateio.mudancas.slice()
+    .sort(function (a, b) { return Math.abs(b.para - b.de) - Math.abs(a.para - a.de); })
+    .slice(0, 5)
+    .map(function (m) { return m.centro + ' ' + numBR_(m.de, 2) + '% → ' + numBR_(m.para, 2) + '%'; });
+  return ' Rateio atualizado em ' + rateio.mudancas.length + ' loja(s). Maiores mudanças: ' +
+    grandes.join(' • ') + '.' + (rateio.aviso || '');
+}
+
+function webPaletesImportar(token, texto, mesRef) {
+  autorizarContextoWeb_(token, 'ADMIN');
+  const alvo = normalizarMesReferencia_(mesRef || param_('MES_REFERENCIA'));
+  const r = analisarImportacaoPaletes_(texto);
+  if (!r.itens.length) {
+    return { ok: false, mensagem: 'Nenhuma linha da colagem casou com o cadastro de lojas. ' +
+      'Use uma loja e uma quantidade por linha, separadas por TAB ou ponto e vírgula.',
+      recusados: r.semCadastro.slice(0, 30) };
+  }
+  const efeito = aplicarPaletesNaCompetencia_(alvo, r.itens, 'importação');
+  return {
+    ok: true,
+    gravados: r.itens.length,
+    total: r.total,
+    recusados: r.semCadastro.slice(0, 30),
+    totalRecusados: r.semCadastro.length,
+    mensagem: r.itens.length + ' loja(s) e ' + numBR_(r.total, 0) + ' palete(s) gravados em ' +
+      alvo + '.' + textoMudancaRateio_(efeito.rateio) +
+      (r.semCadastro.length ? ' ' + r.semCadastro.length + ' loja(s) fora do cadastro não entraram.' : '') +
+      (r.ignoradas.length ? ' ' + r.ignoradas.length + ' linha(s) sem quantidade legível foram ignoradas.' : ''),
+    dados: webPaletes(token, alvo),
+  };
+}
+
+function webPaletesSalvarLote(token, dados) {
+  autorizarContextoWeb_(token, 'ADMIN');
+  const alvo = normalizarMesReferencia_((dados && dados.competencia) || param_('MES_REFERENCIA'));
+  const brutos = (dados && dados.itens) || [];
+  if (!brutos.length) return { ok: false, mensagem: 'Nenhuma loja foi enviada.' };
+  const cadastrados = percentuaisDosCentros_();
+  const itens = [];
+  for (let i = 0; i < brutos.length; i++) {
+    const nome = normalizarCentroCusto_(String(brutos[i].centro || '').trim());
+    if (!nome) return { ok: false, mensagem: 'Linha ' + (i + 1) + ': loja em branco.' };
+    if (!cadastrados[nome]) {
+      return { ok: false, mensagem: 'Loja não encontrada no cadastro: ' + nome + '.' };
+    }
+    const bruto = String(brutos[i].paletes === undefined || brutos[i].paletes === null
+      ? '' : brutos[i].paletes).trim();
+    if (bruto === '') continue;   // loja em branco nao e zero: e "nao informado"
+    const qtd = valorImportadoParaNumero_(bruto);
+    if (qtd === null || !isFinite(qtd) || qtd < 0 || qtd > 1000000) {
+      return { ok: false, mensagem: nome + ': a quantidade de paletes precisa ser um número ' +
+        'entre 0 e 1.000.000. Recebi "' + bruto + '".' };
+    }
+    itens.push({ centro: nome, paletes: qtd });
+  }
+  if (!itens.length) {
+    return { ok: false, mensagem: 'Nenhuma quantidade foi informada. Deixar tudo em branco ' +
+      'apagaria a contagem da competência; para isso use "Excluir os paletes da competência".' };
+  }
+  const efeito = aplicarPaletesNaCompetencia_(alvo, itens, 'digitação');
+  return {
+    ok: true,
+    mensagem: itens.length + ' loja(s) e ' +
+      numBR_(itens.reduce(function (t, i) { return t + i.paletes; }, 0), 0) +
+      ' palete(s) gravados em ' + alvo + '.' + textoMudancaRateio_(efeito.rateio),
+    dados: webPaletes(token, alvo),
+  };
+}
+
+/** Aplica no rateio os paletes JA gravados, sem regravar a contagem. */
+function webPaletesAplicarNoRateio(token, mesRef) {
+  autorizarContextoWeb_(token, 'ADMIN');
+  const alvo = normalizarMesReferencia_(mesRef || param_('MES_REFERENCIA'));
+  const calculo = percentuaisDePaletes_(alvo);
+  if (!calculo.ok) return { ok: false, mensagem: calculo.mensagem };
+  const rateio = salvarRateioLote_(alvo, calculo.itens.map(function (i) {
+    return { centro: i.centro, percentual: i.percentual, recebe: i.recebe };
+  }), 'paletes da competência');
+  if (!rateio.ok) return { ok: false, mensagem: rateio.mensagem };
+  return { ok: true,
+    mensagem: 'Rateio de ' + alvo + ' recalculado a partir de ' + numBR_(calculo.paletesRateados, 0) +
+      ' palete(s).' + textoMudancaRateio_(rateio),
+    dados: webPaletes(token, alvo) };
+}
+
 /**
  * Grava (substituindo) o bloco de percentuais de uma competencia.
  *
@@ -15368,575 +16122,6 @@ function webExcluirCentro(token, nome) {
  * coluna guarda e o que o rateio soma. Gravar 3,83 ali faria o centro receber
  * trezentas e oitenta e tres vezes a base.
  */
-/** Grava (substituindo) o bloco de paletes de uma competencia. */
-function gravarPaletesCompetencia_(mesRef, itens, responsavel) {
-  exigirExecucaoMutacao_();
-  const alvo = normalizarMesReferencia_(mesRef);
-  const sheet = aba_(ABAS.PALETES_MENSAL, true);
-  garantirColunas_(sheet, TOTAL_COL_PM);
-  garantirCabecalhoAba_(sheet, ABAS.PALETES_MENSAL);
-
-  const mantidas = lerPaletesMensal_().filter(function (l) {
-    let m = '';
-    try { m = normalizarMesReferencia_(l[COL_PM.COMPETENCIA - 1]); } catch (e) { return true; }
-    return m !== alvo;
-  });
-  const agora = new Date();
-  const quem = String(responsavel || emailContextoAtual_() || 'sistema');
-  const novas = itens.map(function (i) {
-    const linha = new Array(TOTAL_COL_PM).fill('');
-    linha[COL_PM.COMPETENCIA - 1] = alvo;
-    linha[COL_PM.CENTRO - 1] = i.centro;
-    linha[COL_PM.PALETES - 1] = Number(i.paletes) || 0;
-    linha[COL_PM.ATUALIZADO - 1] = agora;
-    linha[COL_PM.RESPONSAVEL - 1] = quem;
-    // Sem medicao propria, o total responde pela frota propria: e o que a
-    // colagem simples informa. Inventar zero em "terceiros" seria afirmar que
-    // nao houve terceiro, e isso ninguem mediu.
-    linha[COL_PM.PROPRIOS - 1] = i.proprios === undefined || i.proprios === null
-      ? (Number(i.paletes) || 0) : (Number(i.proprios) || 0);
-    linha[COL_PM.TERCEIROS - 1] = Number(i.terceiros) || 0;
-    linha[COL_PM.VIAGENS - 1] = Number(i.viagens) || 0;
-    linha[COL_PM.KM - 1] = Number(i.km) || 0;
-    return linha;
-  });
-
-  const todas = mantidas.concat(novas);
-  garantirLinhas_(sheet, Math.max(LINHAS_MINIMAS[ABAS.PALETES_MENSAL], todas.length + 50));
-  const ultima = sheet.getLastRow();
-  if (ultima >= 2) sheet.getRange(2, 1, ultima - 1, TOTAL_COL_PM).clearContent();
-  if (todas.length) {
-    sheet.getRange(2, 1, todas.length, TOTAL_COL_PM).setValues(todas);
-    sheet.getRange(2, COL_PM.PALETES, todas.length, 1).setNumberFormat('#,##0');
-    sheet.getRange(2, COL_PM.PROPRIOS, todas.length, 4).setNumberFormat('#,##0');
-    sheet.getRange(2, COL_PM.ATUALIZADO, todas.length, 1).setNumberFormat('dd/mm/yyyy HH:mm');
-    // Competencia como TEXTO: sem isto o Sheets le "2026-12" como data e guarda
-    // um Date. A leitura normaliza, mas gravar texto como texto evita na origem.
-    sheet.getRange(2, COL_PM.COMPETENCIA, todas.length, 1).setNumberFormat('@');
-  }
-  invalidarCachePaletesMensal_();
-  return novas.length;
-}
-
-/**
- * Le a colagem de paletes: uma loja e uma quantidade por linha.
- *
- * Nao grava nada. A tela mostra o total para ser conferido contra o romaneio
- * antes de confirmar — e o total de paletes e exatamente o tipo de numero que o
- * operador sabe de cabeca, entao conferir custa nada e pega tudo.
- */
-function analisarImportacaoPaletes_(texto) {
-  const cadastrados = percentuaisDosCentros_();
-  const itens = [];
-  const semCadastro = [];
-  const ignoradas = [];
-  const vistos = {};
-  String(texto == null ? '' : texto).split(/\r?\n/).forEach(function (bruta) {
-    const linha = String(bruta || '').trim();
-    if (!linha) return;
-    // Aceita TAB (colagem de planilha) e ponto e virgula. A virgula nao serve
-    // como separador: ela e separador DECIMAL em pt-BR, e "Loja 08,50" seria
-    // partido no lugar errado.
-    const partes = linha.split(/\t|;/).map(function (c) { return String(c).trim(); });
-    if (partes.length < 2) { ignoradas.push(linha); return; }
-    const nome = normalizarCentroCusto_(partes[0].replace(/\s+/g, ' '));
-    const qtd = valorImportadoParaNumero_(partes[partes.length - 1]);
-    if (!nome || qtd === null || !(qtd >= 0)) { ignoradas.push(linha); return; }
-    if (!cadastrados[nome]) { semCadastro.push(nome); return; }
-    if (vistos[nome] !== undefined) {
-      // Duas linhas da mesma loja SOMAM: quem envia em dois romaneios cola duas
-      // linhas, e pegar uma so perderia metade da carga dela.
-      itens[vistos[nome]].paletes += qtd;
-      return;
-    }
-    vistos[nome] = itens.length;
-    itens.push({ centro: nome, paletes: qtd });
-  });
-  return {
-    itens: itens,
-    quantidade: itens.length,
-    total: itens.reduce(function (t, i) { return t + i.paletes; }, 0),
-    semCadastro: semCadastro.filter(function (n, i, a) { return a.indexOf(n) === i; }),
-    ignoradas: ignoradas,
-  };
-}
-
-/** Teto de linhas lidas da planilha de origem. Romaneio nao tem 5.000 lojas. */
-const LIMITE_LINHAS_PLANILHA_PALETES_ = 5000;
-
-/**
- * Acha a coluna da loja e a da quantidade pelo CABECALHO.
- *
- * Um romaneio de WMS vem com dez colunas e o cabecalho nem sempre na linha 1.
- * Exigir "coluna A e coluna B" obrigaria o usuario a editar o arquivo antes —
- * e arquivo editado a mao antes de importar e onde entra o erro que ninguem ve.
- *
- * As duas colunas tem de estar na MESMA linha. Achar "loja" na linha 2 e
- * "paletes" na linha 7 nao e um cabecalho: e coincidencia, e seguir com isso
- * leria duas colunas que nao se correspondem.
- */
-function colunasDePaletes_(valores) {
-  const reLoja = /\b(loja|centro|destino|filial|unidade|cliente)\b/i;
-  const reQtd = /(palete|pallet|quantidade|\bqtde?\b|\bqt\b|volume)/i;
-  const ate = Math.min(valores.length, 15);
-  for (let i = 0; i < ate; i++) {
-    let loja = -1, qtd = -1;
-    for (let j = 0; j < valores[i].length; j++) {
-      const texto = String(valores[i][j] == null ? '' : valores[i][j]).trim();
-      if (!texto) continue;
-      if (loja === -1 && reLoja.test(texto)) loja = j;
-      else if (qtd === -1 && reQtd.test(texto)) qtd = j;
-    }
-    if (loja !== -1 && qtd !== -1) {
-      return { loja: loja, qtd: qtd, cabecalho: i, detectado: true,
-        rotuloLoja: String(valores[i][loja]).trim(), rotuloQtd: String(valores[i][qtd]).trim() };
-    }
-  }
-  // Sem cabecalho reconhecido: A e B, e a previa DIZ que foi palpite.
-  return { loja: 0, qtd: 1, cabecalho: -1, detectado: false, rotuloLoja: '', rotuloQtd: '' };
-}
-
-/**
- * Quantidade de uma celula.
- *
- * Celula que JA e numero vem como numero — sem passar pela heuristica de
- * separador decimal. Ela existe para TEXTO colado, e aplicada a um numero de
- * verdade ela erra: 1.234 gravado como numero viraria 1234, porque tres casas
- * depois do ponto parecem separador de milhar.
- */
-function quantidadeDeCelula_(celula) {
-  if (typeof celula === 'number') return isFinite(celula) ? celula : null;
-  return valorImportadoParaNumero_(celula);
-}
-
-/** Linha de total/subtotal, que nao e loja. */
-function ehLinhaDeTotal_(texto) {
-  return /^(total|totais|soma|subtotal|geral|total\s+geral)\b/i.test(String(texto || '').trim());
-}
-
-/** Texto comparavel: sem acento, sem maiuscula, espacos colapsados. */
-function chaveTextoSimples_(valor) {
-  return String(valor == null ? '' : valor).normalize('NFD')
-    .replace(/[̀-ͯ]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
-}
-
-/**
- * Converte o codigo de loja do arquivo no nome do centro de custo.
- *
- * O arquivo identifica a loja por CODIGO (L01, CB08) e o cadastro por NOME
- * ("Loja 01", "COMBO 08"). A coluna de nome do arquivo nao serve de chave: ela
- * traz "Loja 1" e "CB8", que nao casam com "Loja 01" nem com "COMBO 08".
- *
- * A regra e do arquivo do usuario, nao uma lei do sistema — por isso tenta
- * varias formas e, se nenhuma casar, devolve null para a loja aparecer na lista
- * de recusadas, em vez de ser adivinhada.
- */
-function centroDoCodigoDeLoja_(codigo, nomeNoArquivo, cadastrados) {
-  const porChave = {};
-  Object.keys(cadastrados || {}).forEach(function (nome) { porChave[chaveCentro_(nome)] = nome; });
-
-  const candidatos = [];
-  const bruto = String(codigo == null ? '' : codigo).trim();
-  const m = /^(L|CB)\s*0*(\d{1,3})$/i.exec(bruto);
-  if (m) {
-    const n = ('0' + m[2]).slice(-2);
-    candidatos.push((m[1].toUpperCase() === 'L' ? 'Loja ' : 'COMBO ') + n);
-  }
-  if (bruto) candidatos.push(bruto);
-  if (nomeNoArquivo) candidatos.push(String(nomeNoArquivo).trim());
-
-  for (let i = 0; i < candidatos.length; i++) {
-    const achado = porChave[chaveCentro_(candidatos[i])];
-    if (achado) return achado;
-  }
-  return null;
-}
-
-/**
- * O layout "uma linha por loja, colunas nomeadas" — o do arquivo do usuario.
- *
- * Ele tem o que a colagem simples nao tem: paletes da frota PROPRIA e de
- * TERCEIROS separados, viagens e KM. Ler so uma coluna de total jogaria fora
- * justamente a separacao que ele quer para comparar frota propria com a
- * transportadora.
- *
- * Devolve null quando o cabecalho nao e este — e ai quem chama cai no leitor
- * simples de duas colunas.
- */
-function lerLayoutViagensPorLoja_(valores) {
-  const ate = Math.min(valores.length, 12);
-  for (let i = 0; i < ate; i++) {
-    const mapa = {};
-    for (let j = 0; j < valores[i].length; j++) {
-      const chave = chaveTextoSimples_(valores[i][j]);
-      if (chave && mapa[chave] === undefined) mapa[chave] = j;
-    }
-    const codigo = mapa['codigo'];
-    const total = mapa['paletes total'];
-    // Exige CODIGO e PALETES TOTAL na MESMA linha. Qualquer um dos dois
-    // sozinho e coincidencia, e seguir com isso leria colunas que nao se
-    // correspondem.
-    if (codigo === undefined || total === undefined) continue;
-    return {
-      cabecalho: i,
-      codigo: codigo,
-      total: total,
-      nome: mapa['loja'],
-      proprios: mapa['paletes propria'],
-      terceiros: mapa['paletes vieira'] !== undefined ? mapa['paletes vieira'] : mapa['paletes terceiros'],
-      viagens: mapa['viagens contadas total'] !== undefined
-        ? mapa['viagens contadas total'] : mapa['viagens'],
-      km: mapa['km total'],
-    };
-  }
-  return null;
-}
-
-/**
- * Escolhe a aba a ler quando o usuario nao informa uma.
- *
- * A PRIMEIRA aba do arquivo dele e um layout lado a lado com seis blocos, que
- * nenhum leitor entende; a aba util esta no fim. Pegar "a primeira" leria o
- * arquivo errado em silencio, que e o pior desfecho possivel numa importacao.
- */
-function escolherAbaPaletes_(origem) {
-  const folhas = origem.getSheets();
-  for (let i = 0; i < folhas.length; i++) {
-    const f = folhas[i];
-    const ultima = Math.min(f.getLastRow(), 12);
-    if (ultima < 1) continue;
-    const amostra = f.getRange(1, 1, ultima, Math.max(f.getLastColumn(), 2)).getValues();
-    if (lerLayoutViagensPorLoja_(amostra)) return f;
-  }
-  return folhas[0];
-}
-
-/**
- * Le os paletes de OUTRA planilha do Drive. Nao grava nada.
- *
- * Mesmo caminho do "Importar MAPA antigo": o arquivo vai para o Drive
- * convertido em Planilha Google e o usuario cola o link. Melhor que upload pelo
- * navegador — sem limite de tamanho da pagina, e fica registrado qual arquivo
- * foi usado.
- */
-function lerPlanilhaPaletes_(link, nomeAba) {
-  const id = extrairIdPlanilha_(link);
-  if (!id) {
-    return { ok: false, mensagem: 'Não consegui identificar a planilha nesse link. ' +
-      'Cole o endereço completo do Drive, ou só o ID.' };
-  }
-  let origem;
-  try { origem = SpreadsheetApp.openById(id); }
-  catch (e) {
-    return { ok: false, mensagem: 'Não consegui abrir essa planilha: ' + e.message +
-      ' Confira se ela está no Drive, convertida para Planilhas Google, e se você tem acesso.' };
-  }
-  const abas = origem.getSheets().map(function (a) { return a.getName(); });
-  const sheet = nomeAba ? origem.getSheetByName(nomeAba) : escolherAbaPaletes_(origem);
-  if (!sheet) {
-    return { ok: false, abas: abas,
-      mensagem: 'A planilha não tem aba chamada "' + nomeAba + '". Abas disponíveis: ' +
-        abas.join(', ') + '.' };
-  }
-  const ultima = Math.min(sheet.getLastRow(), LIMITE_LINHAS_PLANILHA_PALETES_);
-  if (ultima < 1) {
-    return { ok: false, abas: abas, aba: sheet.getName(),
-      mensagem: 'A aba "' + sheet.getName() + '" está vazia.' };
-  }
-  const valores = sheet.getRange(1, 1, ultima, Math.max(sheet.getLastColumn(), 2)).getValues();
-  const rico = lerLayoutViagensPorLoja_(valores);
-  const col = rico ? null : colunasDePaletes_(valores);
-
-  const cadastrados = percentuaisDosCentros_();
-  const itens = [];
-  const vistos = {};
-  const semCadastro = [];
-  const ignoradas = [];
-  const inicio = (rico ? rico.cabecalho : col.cabecalho) + 1;
-  function numeroDa(linha, indice) {
-    if (indice === undefined || indice === null) return 0;
-    const n = quantidadeDeCelula_(linha[indice]);
-    return n === null ? 0 : n;
-  }
-  for (let i = inicio; i < valores.length; i++) {
-    const linha = valores[i];
-    const bruto = String(linha[rico ? rico.codigo : col.loja] == null
-      ? '' : linha[rico ? rico.codigo : col.loja]).trim();
-    const rotulo = rico && rico.nome !== undefined ? String(linha[rico.nome] || '').trim() : bruto;
-    if (!bruto && !rotulo) continue;
-    if (ehLinhaDeTotal_(bruto) || ehLinhaDeTotal_(rotulo)) continue;
-    const qtd = quantidadeDeCelula_(linha[rico ? rico.total : col.qtd]);
-    if (qtd === null || !(qtd >= 0)) { ignoradas.push(rotulo || bruto); continue; }
-    const nome = rico
-      ? centroDoCodigoDeLoja_(bruto, rotulo, cadastrados)
-      : (cadastrados[normalizarCentroCusto_(bruto.replace(/\s+/g, ' '))]
-        ? normalizarCentroCusto_(bruto.replace(/\s+/g, ' ')) : null);
-    if (!nome) { semCadastro.push(rotulo || bruto); continue; }
-    const dados = {
-      centro: nome,
-      paletes: qtd,
-      proprios: rico ? numeroDa(linha, rico.proprios) : qtd,
-      terceiros: rico ? numeroDa(linha, rico.terceiros) : 0,
-      viagens: rico ? numeroDa(linha, rico.viagens) : 0,
-      km: rico ? numeroDa(linha, rico.km) : 0,
-    };
-    // A mesma loja em varias linhas SOMA: romaneio por viagem traz a loja uma
-    // vez por viagem, e pegar so a primeira perderia o resto da carga dela.
-    if (vistos[nome] !== undefined) {
-      const alvo = itens[vistos[nome]];
-      ['paletes', 'proprios', 'terceiros', 'viagens', 'km'].forEach(function (c) {
-        alvo[c] += dados[c];
-      });
-      continue;
-    }
-    vistos[nome] = itens.length;
-    itens.push(dados);
-  }
-  return {
-    ok: true,
-    id: id,
-    abas: abas,
-    aba: sheet.getName(),
-    linhasLidas: valores.length,
-    truncada: sheet.getLastRow() > LIMITE_LINHAS_PLANILHA_PALETES_,
-    layout: rico ? 'viagens-por-loja' : 'duas-colunas',
-    colunas: rico
-      ? { detectado: true, rotuloLoja: 'Código', rotuloQtd: 'Paletes total', cabecalho: rico.cabecalho }
-      : col,
-    proprios: itens.reduce(function (t, i) { return t + i.proprios; }, 0),
-    terceiros: itens.reduce(function (t, i) { return t + i.terceiros; }, 0),
-    itens: itens,
-    quantidade: itens.length,
-    total: itens.reduce(function (t, i) { return t + i.paletes; }, 0),
-    semCadastro: semCadastro.filter(function (n, i, a) { return a.indexOf(n) === i; }),
-    ignoradas: ignoradas.slice(0, 30),
-    totalIgnoradas: ignoradas.length,
-  };
-}
-
-/**
- * Primeiro passo: le e devolve o que SERIA gravado.
- *
- * A colagem dispensa previa porque o usuario ve o que colou. Um arquivo, nao:
- * ele nao sabe qual coluna o sistema leu nem quantas linhas entenderam. Sem a
- * previa, a deteccao de coluna erraria calada e o rateio inteiro sairia errado
- * a partir de um numero que ninguem conferiu.
- */
-function webPaletesAnalisarPlanilha(token, link, nomeAba) {
-  autorizarContextoWeb_(token, 'ADMIN');
-  const r = lerPlanilhaPaletes_(link, nomeAba);
-  if (!r.ok) return r;
-  return {
-    ok: true,
-    aba: r.aba,
-    abas: r.abas,
-    quantidade: r.quantidade,
-    total: r.total,
-    colunas: r.colunas,
-    truncada: r.truncada,
-    linhasLidas: r.linhasLidas,
-    amostra: r.itens.slice(0, 10),
-    semCadastro: r.semCadastro.slice(0, 30),
-    totalSemCadastro: r.semCadastro.length,
-    ignoradas: r.ignoradas,
-    totalIgnoradas: r.totalIgnoradas,
-  };
-}
-
-/** Segundo passo: grava e aplica no rateio, depois de o usuario ver o total. */
-function webPaletesImportarPlanilha(token, link, nomeAba, mesRef) {
-  autorizarContextoWeb_(token, 'ADMIN');
-  const alvo = normalizarMesReferencia_(mesRef || param_('MES_REFERENCIA'));
-  const r = lerPlanilhaPaletes_(link, nomeAba);
-  if (!r.ok) return r;
-  if (!r.itens.length) {
-    return { ok: false, mensagem: 'Nenhuma linha da planilha casou com o cadastro de lojas. ' +
-      (r.colunas.detectado
-        ? 'Li a coluna "' + r.colunas.rotuloLoja + '" como loja.'
-        : 'Não reconheci o cabeçalho e li a coluna A como loja.'),
-      recusados: r.semCadastro.slice(0, 30) };
-  }
-  const efeito = aplicarPaletesNaCompetencia_(alvo, r.itens, 'planilha ' + r.id + ' / ' + r.aba);
-  return {
-    ok: true,
-    gravados: r.itens.length,
-    total: r.total,
-    recusados: r.semCadastro.slice(0, 30),
-    totalRecusados: r.semCadastro.length,
-    mensagem: r.itens.length + ' loja(s) e ' + numBR_(r.total, 0) + ' palete(s) importados da aba "' +
-      r.aba + '" para ' + alvo + '.' + textoMudancaRateio_(efeito.rateio) +
-      (r.semCadastro.length ? ' ' + r.semCadastro.length + ' loja(s) fora do cadastro não entraram.' : '') +
-      (r.truncada ? ' ATENÇÃO: a planilha tem mais de ' + LIMITE_LINHAS_PLANILHA_PALETES_ +
-        ' linhas e só as primeiras foram lidas.' : ''),
-    dados: webPaletes(token, alvo),
-  };
-}
-
-function webPaletes(token, mesRef) {
-  exigirPerfilToken_(token, PERFIS_ACESSO);
-  const corrente = normalizarMesReferencia_(param_('MES_REFERENCIA'));
-  const alvo = normalizarMesReferencia_(mesRef || corrente);
-  const paletes = paletesDaCompetencia_(alvo);
-  const porCentro = {};
-  paletes.itens.forEach(function (i) { porCentro[i.centro] = i.paletes; });
-  const cadastrados = percentuaisDosCentros_();
-  const base = centrosBaseDoRateio_();
-  const vigente = percentuaisDaCompetencia_(alvo);
-
-  const itens = Object.keys(cadastrados).sort().map(function (centro) {
-    return {
-      centro: centro,
-      paletes: porCentro[centro] === undefined ? '' : porCentro[centro],
-      recebe: cadastrados[centro].recebe,
-      base: base.indexOf(centro) !== -1,
-      percentualVigente: ((vigente.percentuais[centro] || { percentual: 0 }).percentual) * 100,
-    };
-  });
-  const previsao = percentuaisDePaletes_(alvo);
-  return {
-    competencia: alvo,
-    corrente: corrente,
-    competencias: competenciasDisponiveis_(),
-    editavel: alvo >= corrente,
-    itens: itens,
-    total: paletes.total,
-    proprios: paletes.proprios,
-    terceiros: paletes.terceiros,
-    origemPercentual: vigente.origem,
-    // O percentual que SAIRIA dos paletes, sem gravar nada: a tela compara com o
-    // vigente antes de o usuario aplicar.
-    previsao: previsao.ok ? previsao.itens.map(function (i) {
-      return { centro: i.centro, percentual: i.percentual * 100 };
-    }) : null,
-    previsaoMensagem: previsao.ok ? '' : previsao.mensagem,
-    fora: previsao.fora || [],
-    colunas: [col_('Centro de Custo'), col_('Paletes', 'numero'),
-      col_('% vigente', 'decimal'), col_('% pelos paletes', 'decimal')],
-    linhas: itens.map(function (i) {
-      const p = previsao.ok
-        ? (previsao.itens.filter(function (x) { return x.centro === i.centro; })[0] || { percentual: 0 })
-        : null;
-      return [i.centro, i.paletes === '' ? null : i.paletes, i.percentualVigente,
-        p ? p.percentual * 100 : null];
-    }),
-  };
-}
-
-/**
- * Grava os paletes e JA aplica no rateio.
- *
- * Mesma decisao da importacao de depreciacao: gravar o numero e deixar o efeito
- * para um segundo clique produz o estado em que o dado esta na planilha e o
- * sistema nao sabe dele. Aqui isso seria pior, porque o rateio antigo continuaria
- * valendo e ninguem perceberia.
- *
- * Em troca, a resposta diz exatamente o que se mexeu, loja por loja: redistribuir
- * o custo do deposito entre as lojas e efeito grande para vir de uma colagem, e o
- * operador tem de ver o de-para na hora, nao no fechamento.
- */
-function aplicarPaletesNaCompetencia_(alvo, itens, rotulo) {
-  gravarPaletesCompetencia_(alvo, itens, emailContextoAtual_());
-  registrarLog_('Paletes da competência ' + alvo, rotulo + ' • ' + itens.length +
-    ' loja(s) • ' + numBR_(itens.reduce(function (t, i) { return t + (Number(i.paletes) || 0); }, 0), 0) +
-    ' palete(s)');
-  const calculo = percentuaisDePaletes_(alvo);
-  if (!calculo.ok) return { ok: true, aplicado: false, calculo: calculo, rateio: null };
-  const rateio = salvarRateioLote_(alvo, calculo.itens.map(function (i) {
-    return { centro: i.centro, percentual: i.percentual, recebe: i.recebe };
-  }), 'paletes da competência');
-  return { ok: true, aplicado: rateio.ok === true, calculo: calculo, rateio: rateio };
-}
-
-/** Resume o de-para do rateio para a mensagem, sem despejar 160 lojas. */
-function textoMudancaRateio_(rateio) {
-  if (!rateio) return '';
-  if (!rateio.ok) return ' O rateio NÃO foi atualizado: ' + rateio.mensagem;
-  if (!rateio.mudancas.length) return ' O rateio já estava igual ao que os paletes indicam.';
-  const grandes = rateio.mudancas.slice()
-    .sort(function (a, b) { return Math.abs(b.para - b.de) - Math.abs(a.para - a.de); })
-    .slice(0, 5)
-    .map(function (m) { return m.centro + ' ' + numBR_(m.de, 2) + '% → ' + numBR_(m.para, 2) + '%'; });
-  return ' Rateio atualizado em ' + rateio.mudancas.length + ' loja(s). Maiores mudanças: ' +
-    grandes.join(' • ') + '.' + (rateio.aviso || '');
-}
-
-function webPaletesImportar(token, texto, mesRef) {
-  autorizarContextoWeb_(token, 'ADMIN');
-  const alvo = normalizarMesReferencia_(mesRef || param_('MES_REFERENCIA'));
-  const r = analisarImportacaoPaletes_(texto);
-  if (!r.itens.length) {
-    return { ok: false, mensagem: 'Nenhuma linha da colagem casou com o cadastro de lojas. ' +
-      'Use uma loja e uma quantidade por linha, separadas por TAB ou ponto e vírgula.',
-      recusados: r.semCadastro.slice(0, 30) };
-  }
-  const efeito = aplicarPaletesNaCompetencia_(alvo, r.itens, 'importação');
-  return {
-    ok: true,
-    gravados: r.itens.length,
-    total: r.total,
-    recusados: r.semCadastro.slice(0, 30),
-    totalRecusados: r.semCadastro.length,
-    mensagem: r.itens.length + ' loja(s) e ' + numBR_(r.total, 0) + ' palete(s) gravados em ' +
-      alvo + '.' + textoMudancaRateio_(efeito.rateio) +
-      (r.semCadastro.length ? ' ' + r.semCadastro.length + ' loja(s) fora do cadastro não entraram.' : '') +
-      (r.ignoradas.length ? ' ' + r.ignoradas.length + ' linha(s) sem quantidade legível foram ignoradas.' : ''),
-    dados: webPaletes(token, alvo),
-  };
-}
-
-function webPaletesSalvarLote(token, dados) {
-  autorizarContextoWeb_(token, 'ADMIN');
-  const alvo = normalizarMesReferencia_((dados && dados.competencia) || param_('MES_REFERENCIA'));
-  const brutos = (dados && dados.itens) || [];
-  if (!brutos.length) return { ok: false, mensagem: 'Nenhuma loja foi enviada.' };
-  const cadastrados = percentuaisDosCentros_();
-  const itens = [];
-  for (let i = 0; i < brutos.length; i++) {
-    const nome = normalizarCentroCusto_(String(brutos[i].centro || '').trim());
-    if (!nome) return { ok: false, mensagem: 'Linha ' + (i + 1) + ': loja em branco.' };
-    if (!cadastrados[nome]) {
-      return { ok: false, mensagem: 'Loja não encontrada no cadastro: ' + nome + '.' };
-    }
-    const bruto = String(brutos[i].paletes === undefined || brutos[i].paletes === null
-      ? '' : brutos[i].paletes).trim();
-    if (bruto === '') continue;   // loja em branco nao e zero: e "nao informado"
-    const qtd = valorImportadoParaNumero_(bruto);
-    if (qtd === null || !isFinite(qtd) || qtd < 0 || qtd > 1000000) {
-      return { ok: false, mensagem: nome + ': a quantidade de paletes precisa ser um número ' +
-        'entre 0 e 1.000.000. Recebi "' + bruto + '".' };
-    }
-    itens.push({ centro: nome, paletes: qtd });
-  }
-  if (!itens.length) {
-    return { ok: false, mensagem: 'Nenhuma quantidade foi informada. Deixar tudo em branco ' +
-      'apagaria a contagem da competência; para isso use "Excluir os paletes da competência".' };
-  }
-  const efeito = aplicarPaletesNaCompetencia_(alvo, itens, 'digitação');
-  return {
-    ok: true,
-    mensagem: itens.length + ' loja(s) e ' +
-      numBR_(itens.reduce(function (t, i) { return t + i.paletes; }, 0), 0) +
-      ' palete(s) gravados em ' + alvo + '.' + textoMudancaRateio_(efeito.rateio),
-    dados: webPaletes(token, alvo),
-  };
-}
-
-/** Aplica no rateio os paletes JA gravados, sem regravar a contagem. */
-function webPaletesAplicarNoRateio(token, mesRef) {
-  autorizarContextoWeb_(token, 'ADMIN');
-  const alvo = normalizarMesReferencia_(mesRef || param_('MES_REFERENCIA'));
-  const calculo = percentuaisDePaletes_(alvo);
-  if (!calculo.ok) return { ok: false, mensagem: calculo.mensagem };
-  const rateio = salvarRateioLote_(alvo, calculo.itens.map(function (i) {
-    return { centro: i.centro, percentual: i.percentual, recebe: i.recebe };
-  }), 'paletes da competência');
-  if (!rateio.ok) return { ok: false, mensagem: rateio.mensagem };
-  return { ok: true,
-    mensagem: 'Rateio de ' + alvo + ' recalculado a partir de ' + numBR_(calculo.paletesRateados, 0) +
-      ' palete(s).' + textoMudancaRateio_(rateio),
-    dados: webPaletes(token, alvo) };
-}
-
 /**
  * Dono unico da gravacao do rateio de uma competencia.
  *
@@ -19034,6 +19219,13 @@ function webPreviaFechamento(token) {
   // a validacao critica as recriava como PENDENTE.
   const problemas = coletarProblemas_({ fechamento: true });
   escreverConferencia_(problemas);
+  // A aba de Pendências acabou de mudar: sem derrubar o cache, a Visão geral
+  // continuava mostrando a contagem anterior (ex.: 5) enquanto o fechamento
+  // mostrava a nova (ex.: 136). Só os caches de leitura caem — a base de
+  // lançamentos não mudou, então não há por que avançar a geração.
+  try { CacheService.getScriptCache().remove(CACHE_INICIO_ATUAL_); } catch (e) {}
+  invalidarCacheBootstrap_();
+  invalidarCacheSaude_();
   const estado = estadoConferencia_();
   const resumo = lerResumo_();
   const total = resumo.reduce(function (s, l) { return s + (Number(l[R_.TOTAL]) || 0); }, 0);
@@ -19089,14 +19281,12 @@ function webParametros(token) {
     if (nome === 'MES_REFERENCIA') { try { valor = normalizarMesReferencia_(l[1]); } catch (e) {} }
     // V4.8: a competência (período aberto) passou a ser editável pelo ADMIN.
     return { nome: nome, valor: valor, descricao: String(l[2]),
-      editavel: nome !== 'DIA_INICIO_PERIODO' };
+      editavel: nome !== 'DIA_INICIO_PERIODO' && nome !== 'DIA_FIM_PERIODO' };
   });
 }
 
 function webSalvarParametro(token, nome, valor) {
   autorizarContextoWeb_(token, 'ADMIN');
-  let recalcularCompetencia = false;
-  let impactoCorte = null;
   const permitidos = PARAMETROS_PADRAO.map(function (p) { return p[0]; });
   if (permitidos.indexOf(nome) === -1) return { ok: false, mensagem: 'Parâmetro desconhecido.' };
   let avisoPeriodo = '';
@@ -19113,22 +19303,8 @@ function webSalvarParametro(token, nome, valor) {
     }
     CORTE_COMPETENCIA_EXEC_ = null;
   }
-  if (nome === 'DIA_INICIO_PERIODO') {
-    return { ok: false, mensagem: 'O dia de abertura é derivado do dia de corte. Altere DIA_FIM_PERIODO.' };
-  }
-  if (nome === 'DIA_FIM_PERIODO') {
-    const corte = Math.floor(Number(String(valor).replace(',', '.')));
-    if (!isFinite(corte) || corte < 1 || corte > 31) {
-      return { ok: false, mensagem: 'O dia de corte precisa ser um número de 1 a 31. Use 28 ou mais para fechar por mês civil (dia 1 ao último dia).' };
-    }
-    valor = corte;
-    // Mede ANTES de mexer: depois da troca não há como saber o que mudou.
-    try { impactoCorte = impactoDoCorteNosFechados_(corte); } catch (e) { impactoCorte = null; }
-    limparPeriodoLivre_();   // mudar o corte = voltar à regra do corte (sai das datas livres)
-    // Mudar o corte reescreve a competência de TODA a base: lançamentos mudam de mês.
-    // reconstruirRelatorios_() no fim não basta — quem redesenha a fórmula da coluna
-    // Período é formatarLancamentos_, e ela tem de rodar ANTES dos relatórios.
-    recalcularCompetencia = true;
+  if (nome === 'DIA_INICIO_PERIODO' || nome === 'DIA_FIM_PERIODO') {
+    return { ok: false, mensagem: 'O período é fixo: sempre do dia 1 ao último dia do mês.' };
   }
   if (nome === 'CUSTO_HORA_MOTORISTA') {
     valor = Number(String(valor).replace(',', '.'));
@@ -19175,18 +19351,6 @@ function webSalvarParametro(token, nome, valor) {
     try { garantirTriggerAlertaDiario_(); }
     catch (e) { console.error('recriar gatilho do alerta: ' + e.message); }
   }
-  if (recalcularCompetencia) {
-    // gravarParam_ já zerou PARAM_EXEC_CACHE_, então aqui a fórmula nova
-    // sai com o corte novo.
-    const contextoAnterior = CONTEXTO_SISTEMA_INTERNO_;
-    CONTEXTO_SISTEMA_INTERNO_ = true;
-    try {
-      gravarParam_('DIA_INICIO_PERIODO', diaInicioPeriodo_());   // derivado, acompanha
-      formatarLancamentos_();
-    } finally {
-      CONTEXTO_SISTEMA_INTERNO_ = contextoAnterior;
-    }
-  }
   reconstruirRelatorios_();
   montarCentralOperacional_();
   invalidarCacheInicio_();
@@ -19199,12 +19363,7 @@ function webSalvarParametro(token, nome, valor) {
   }
   return {
     ok: true,
-    mensagem: recalcularCompetencia
-      ? 'Dia de corte alterado para ' + valor + '. Período: ' +
-        (ehMesCivil_() ? 'mês civil (dia 1 ao último dia)'
-          : 'dia ' + diaInicioPeriodo_() + ' do mês anterior ao dia ' + valor) +
-        '. Competência e relatórios recalculados.' + textoImpactoDoCorte_(impactoCorte)
-      : nome + ' atualizado e relatórios sincronizados automaticamente.'
+    mensagem: nome + ' atualizado e relatórios sincronizados automaticamente.'
   };
 }
 
@@ -19227,20 +19386,6 @@ function webFornecedores(token, busca) {
     }),
     mensagem: dados.length + ' fornecedor(es).',
   };
-}
-
-/** O aviso, em uma frase, de que meses já fechados mudaram de composição. */
-function textoImpactoDoCorte_(impacto) {
-  if (!impacto || !impacto.movidos) return '';
-  const base = ' ' + numBR_(impacto.movidos, 0) + ' lançamento(s) mudaram de competência.';
-  if (!impacto.fechadosAfetados.length) return base;
-  const quais = impacto.fechadosAfetados.map(function (f) {
-    return f.mes + ' (' + numBR_(f.lancamentos, 0) + ')';
-  }).join(', ');
-  return base + ' ATENÇÃO: isso muda a composição de competência(s) JÁ FECHADA(S) — ' +
-    quais + '. A Auditoria vai apontar divergência no hash de integridade desses meses, ' +
-    'porque o fechamento guardou outra composição. Se quiser o hash alinhado com a regra ' +
-    'nova, reabra e feche esses meses de novo.';
 }
 
 function webSalvarFornecedor(token, dados) {
@@ -20205,19 +20350,36 @@ function montarAlertasDiarios_() {
   function bloco(titulo, itens) {
     if (itens && itens.length) blocos.push({ titulo: titulo, itens: itens });
   }
-  // Cada bloco e isolado: um erro em "tanque" nao pode impedir o aviso de odometro.
-  try { bloco('Consumo fora da curva', alertasConsumo_()); }
-  catch (e) { blocos.push({ titulo: 'Consumo fora da curva', itens: ['Não foi possível apurar: ' + e.message] }); }
-  try { bloco('Manutenção do mês', alertasManutencao_()); }
-  catch (e) { blocos.push({ titulo: 'Manutenção do mês', itens: ['Não foi possível apurar: ' + e.message] }); }
-  try { bloco('Tanque e pendências', alertasTanqueEPendencias_()); }
-  catch (e) { blocos.push({ titulo: 'Tanque e pendências', itens: ['Não foi possível apurar: ' + e.message] }); }
-  try { bloco('Odômetro e IPVA', alertasOdometroEIpva_()); }
-  catch (e) { blocos.push({ titulo: 'Odômetro e IPVA', itens: ['Não foi possível apurar: ' + e.message] }); }
+  /**
+   * Bloco que NAO pode ser apurado.
+   *
+   * Cada bloco e isolado: um erro em "tanque" nao pode impedir o aviso de
+   * odometro. Mas a falha e DIAGNOSTICO, nao achado — ela entra marcada e fica
+   * FORA da contagem.
+   *
+   * Sem essa separacao, uma falha interna manda e-mail para a lista inteira,
+   * todo dia, com uma frase que ninguem consegue resolver. O alerta que chora
+   * todos os dias deixa de ser lido, e aí o aviso de verdade passa junto.
+   */
+  function blocoFalho(titulo, e) {
+    blocos.push({ titulo: titulo, falha: true,
+      itens: ['Não foi possível apurar: ' + e.message] });
+    registrarLog_('Alerta diário', titulo + ' • falhou: ' + e.message);
+  }
+  [['Consumo fora da curva', alertasConsumo_],
+   ['Manutenção do mês', alertasManutencao_],
+   ['Tanque e pendências', alertasTanqueEPendencias_],
+   ['Odômetro e IPVA', alertasOdometroEIpva_],
+   ['Manutenção preventiva', alertasPreventiva_],
+  ].forEach(function (par) {
+    try { bloco(par[0], par[1]()); } catch (e) { blocoFalho(par[0], e); }
+  });
 
   return {
     blocos: blocos,
-    total: blocos.reduce(function (s, b) { return s + b.itens.length; }, 0),
+    // So os ACHADOS contam. E o total que decide se o e-mail sai.
+    total: blocos.reduce(function (s, b) { return s + (b.falha ? 0 : b.itens.length); }, 0),
+    falhas: blocos.filter(function (b) { return b.falha; }).length,
   };
 }
 
@@ -20740,8 +20902,9 @@ function restaurarDadosDeBackupSemLock_(backupId) {
     [ABAS.ORCAMENTO, TOTAL_COL_ORC],
     // V4.18: backup anterior a esta versão não a tem.
     [ABAS.DEPRECIACAO_MENSAL, TOTAL_COL_DM],
-    // V4.51: backup anterior a esta versao nao a tem.
     [ABAS.PALETES_MENSAL, TOTAL_COL_PM],
+    [ABAS.PLANO_MANUTENCAO, CAB_PLANO_MANUT_.length],
+    [ABAS.MANUTENCOES_REALIZADAS, CAB_MANUT_FEITAS_.length],
   ].filter(function (esp) { return !!origem.getSheetByName(esp[0]); });
 
   // Primeiro valida o backup inteiro; só depois começa a escrever na base atual.
@@ -20883,10 +21046,11 @@ function webRestaurarBackup(token, backupId, confirmacao) {
   return restaurarDadosDeBackup_(backupId);
 }
 
+// ==========================================================================
+// 16_Exclusoes.gs
+// ==========================================================================
 
-// ==========================================================================
-// 16_Exclusoes.gs — V4.8: excluir despesa, excluir veículo e zerar o sistema
-// ==========================================================================
+// V4.8: excluir despesa, excluir veículo e zerar o sistema
 
 /**
  * Regras comuns às três operações:
@@ -21457,9 +21621,14 @@ function zerarSistema_(escopo, confirmacao, opcoes) {
     // A depreciação da competência é MOVIMENTO, como o lançamento: sai junto
     // com os lançamentos. Mantê-la faria o mês zerado voltar a depreciar.
     limparLinhas(ABAS.DEPRECIACAO_MENSAL, [[1, TOTAL_COL_DM]]);
-    // Palete e MEDICAO do mes, como a depreciacao da competencia: sai junto
-    // com os lancamentos. Mantido, o mes zerado voltaria a ratear por ele.
+    // Palete e MEDICAO do mes, como a depreciacao da competencia: sai junto com
+    // os lancamentos. Mantido, o mes zerado voltaria a ratear pelo dado velho.
     limparLinhas(ABAS.PALETES_MENSAL, [[1, TOTAL_COL_PM]]);
+    // Manutencao REALIZADA e movimento: sai com os lancamentos. O PLANO e
+    // politica (de quanto em quanto km se troca o oleo) e so sai no apagamento
+    // completo, junto com o cadastro — redigita-lo a cada limpeza seria perder
+    // trabalho que nao tem nada a ver com o mes.
+    limparLinhas(ABAS.MANUTENCOES_REALIZADAS, [[1, CAB_MANUT_FEITAS_.length]]);
     limparLinhas(ABAS.EXCLUIDOS, [[1, 3 + TOTAL_COL_LANC]]);
     if (zerarValores) {
       const veic = planilha.getSheetByName(ABAS.VEICULOS);
@@ -21483,6 +21652,7 @@ function zerarSistema_(escopo, confirmacao, opcoes) {
       // No escopo "só movimento" eles ficam, como fica o próprio cadastro de centros.
       limparLinhas(ABAS.RATEIO_MENSAL, [[1, TOTAL_COL_RM]]);
       limparLinhas(ABAS.ORCAMENTO, [[1, TOTAL_COL_ORC]]);
+      limparLinhas(ABAS.PLANO_MANUTENCAO, [[1, CAB_PLANO_MANUT_.length]]);
     }
     let fechadas = 0;
     planilha.getSheets().forEach(function (sheet) {
@@ -21499,7 +21669,6 @@ function zerarSistema_(escopo, confirmacao, opcoes) {
     const contexto = CONTEXTO_SISTEMA_INTERNO_;
     CONTEXTO_SISTEMA_INTERNO_ = true;
     try {
-      limparPeriodoLivre_();
       gravarParam_('MES_REFERENCIA', mesReferenciaSugeridoHoje_());
       VEICULOS_EXEC_CACHE_ = null; CENTROS_EXEC_CACHE_ = null; PARAM_EXEC_CACHE_ = null;
       invalidarCacheFornecedores_(); invalidarCacheLancamentos_();
@@ -21605,36 +21774,11 @@ function alterarPeriodoPlanilha() {
       ? '\n\nAtenção: este mês já tinha sido fechado.' : ''));
 }
 
-
-/** Menu da planilha: período com data inicial e final livres. */
-function definirPeriodoLivrePlanilha() {
-  exigirExecucaoMutacao_();
-  const ui = SpreadsheetApp.getUi();
-  const p = periodoAtual_();
-  function lerData(titulo, atual) {
-    const r = ui.prompt(titulo, 'Digite a data no formato dd/mm/aaaa (atual: ' + formatarData_(atual) + ').\n' +
-      'Deixe em branco e clique OK para voltar ao período padrão (dia de corte).', ui.ButtonSet.OK_CANCEL);
-    if (r.getSelectedButton() !== ui.Button.OK) return null;
-    const t = r.getResponseText().trim();
-    if (!t) return '';
-    const m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(t);
-    if (!m) return 'invalida';
-    return m[3] + '-' + ('0' + m[2]).slice(-2) + '-' + ('0' + m[1]).slice(-2);
-  }
-  const ini = lerData('Data inicial do período', p.inicio);
-  if (ini === null) return;
-  if (ini === '') { const v = voltarPeriodoPadrao_(); alerta_('Período', v.mensagem); return; }
-  const fim = lerData('Data final do período', p.fim);
-  if (fim === null) return;
-  if (ini === 'invalida' || fim === 'invalida' || fim === '') { alerta_('Período', 'Data inválida. Use dd/mm/aaaa.'); return; }
-  const r = definirPeriodoLivre_(ini, fim);
-  alerta_(r.ok ? 'Período alterado' : 'Período não alterado', r.mensagem);
-}
-
-
 // ==========================================================================
-// 17_CorrecaoBomba.gs — V4.8: corrigir/excluir carga e ajustar estoque do tanque
+// 17_CorrecaoBomba.gs
 // ==========================================================================
+
+// V4.8: corrigir/excluir carga e ajustar estoque do tanque
 
 /**
  * Carga lançada errada (quantidade, valor, produto, data ou NF) muda o custo médio do
@@ -21680,7 +21824,8 @@ function recalcularAbastecimentosInternos_(produto, desde) {
   lerCargasBomba_().forEach(function (c) {
     if (String(c[COL_CARGA.PRODUTO - 1] || '').trim().toUpperCase() !== alvo) return;
     movimentos.push({ data: c[COL_CARGA.DATA - 1], entrada: true, ordem: 0,
-      litros: Number(c[COL_CARGA.QUANTIDADE - 1]) || 0, valor: Number(c[COL_CARGA.VALOR - 1]) || 0 });
+      litros: Number(c[COL_CARGA.QUANTIDADE - 1]) || 0, valor: Number(c[COL_CARGA.VALOR - 1]) || 0,
+      abertura: ehSaldoAbertura_(c[COL_CARGA.DOCUMENTO - 1]) });
   });
   const valores = n > 0 ? sheet.getRange(2, 1, n, TOTAL_COL_LANC).getValues() : [];
   valores.forEach(function (l, i) {
@@ -21711,7 +21856,8 @@ function recalcularAbastecimentosInternos_(produto, desde) {
     if (m.entrada) {
       litros += m.litros; valor += m.valor;
       if (litros > 0.0001) custoMedio = valor / litros; else { litros = 0; valor = 0; }
-      precoLitro = precoLitroCarga_(m.litros, m.valor) || precoLitro;
+      // Mesma regra do saldo de abertura que estadoTanque_ (ver 19_Arquivamento).
+      precoLitro = precoLitroDaCarga_(m, alvo, precoLitro);
       return;
     }
     const d = m.data;
@@ -21880,4 +22026,1494 @@ function webAjustarEstoqueBomba(token, produto, saldoReal, dataIso, justificativ
     return { ok: true, mensagem: 'Estoque de ' + prod + ' ajustado de ' + e.litros.toFixed(3).replace('.', ',') + ' L para ' +
       real.toFixed(3).replace('.', ',') + ' L (' + (diferenca > 0 ? '+' : '') + diferenca.toFixed(3).replace('.', ',') + ' L).' + extra };
   } finally { lock.releaseLock(); }
+}
+
+
+// ==========================================================================
+// Importador de pedágio (fatura Sem Parar)
+// ==========================================================================
+
+const TIPO_PEDAGIO_ = 'Diaria/Pedagio';
+const PREFIXO_DOC_PEDAGIO_ = 'SEMPARAR ';
+
+function chavePlacaImportacao_(valor) {
+  return normalizaPlaca_(valor).replace(/\s/g, '');
+}
+
+function ehPlacaBrasileira_(valor) {
+  return /^[A-Z]{3}[0-9][A-Z0-9][0-9]{2}$/.test(chavePlacaImportacao_(valor));
+}
+
+function textoSemAcento_(t) {
+  return String(t == null ? '' : t).toUpperCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
+}
+
+/**
+ * Lê a colagem da fatura e devolve o que seria lançado, SEM gravar.
+ * O valor vem da coluna "TOTAL (R$)" do cabeçalho; sem cabeçalho, da 8ª coluna (H).
+ */
+/** TSV como o Excel copia: célula com quebra de linha vem entre aspas. */
+function linhasTsv_(texto) {
+  const t = String(texto == null ? '' : texto).replace(/\r\n?/g, '\n');
+  const linhas = [];
+  let linha = [], celula = '', aspas = false;
+  for (let i = 0; i < t.length; i++) {
+    const c = t[i];
+    if (aspas) {
+      if (c === '"' && t[i + 1] === '"') { celula += '"'; i++; }
+      else if (c === '"') aspas = false;
+      else celula += c === '\n' ? ' ' : c;
+    } else if (c === '"' && celula === '') aspas = true;
+    else if (c === '\t') { linha.push(celula.trim()); celula = ''; }
+    else if (c === '\n') { linha.push(celula.trim()); linhas.push(linha); linha = []; celula = ''; }
+    else celula += c;
+  }
+  linha.push(celula.trim());
+  linhas.push(linha);
+  return linhas;
+}
+
+function analisarImportacaoPedagio_(texto) {
+  const linhas = linhasTsv_(texto);
+  const bruto = String(texto || '');
+  const mFatura = /fatura\s*n?\s*[ºo°.]?\s*(\d{5,})/i.exec(bruto);
+  const mEmissao = /emiss[aã]o\s*:?\s*(\d{2})\/(\d{2})\/(\d{4})/i.exec(bruto);
+
+  let colTotal = 7;
+  const itens = [];
+  const ignoradas = [];
+  const vistos = {};
+  let duplicadas = 0;
+
+  linhas.forEach(function (celulas, i) {
+    const linha = celulas.join(' | ');
+    if (!linha.replace(/[|\s]/g, '')) return;
+    const primeira = textoSemAcento_(celulas[0]);
+    if (primeira === 'PLACA') {
+      const idx = celulas.map(textoSemAcento_).findIndex(function (c) { return /^TOTAL\b/.test(c); });
+      if (idx !== -1) colTotal = idx;
+      return;
+    }
+    if (!ehPlacaBrasileira_(celulas[0])) {
+      // Título, emissão e totalizador saem calados; o resto é listado.
+      if (celulas.length > 3 && !/^(TOTAL|SEM PARAR|EMISSAO)/.test(primeira)) {
+        ignoradas.push({ linha: i + 1, texto: linha.slice(0, 60), motivo: 'primeira coluna não é uma placa' });
+      }
+      return;
+    }
+    const bruta = celulas[colTotal];
+    const valor = (bruta === '-' || bruta === '') ? 0 : valorImportadoParaNumero_(bruta);
+    if (valor === null) {
+      ignoradas.push({ linha: i + 1, texto: linha.slice(0, 60), motivo: 'valor não reconhecido: "' + bruta + '"' });
+      return;
+    }
+    if (valor <= 0) {
+      ignoradas.push({ linha: i + 1, texto: linha.slice(0, 60), motivo: 'valor zero ou negativo' });
+      return;
+    }
+    const chave = '#' + chavePlacaImportacao_(celulas[0]);
+    if (vistos[chave] !== undefined) {
+      itens[vistos[chave]].valor = Math.round((itens[vistos[chave]].valor + valor) * 100) / 100;
+      duplicadas++;
+      return;
+    }
+    vistos[chave] = itens.length;
+    itens.push({ placaArquivo: chavePlacaImportacao_(celulas[0]), valor: valor });
+  });
+
+  // Casamento só por placa exata: descrição parcial poderia jogar o custo no veículo errado.
+  const porPlaca = {};
+  dadosVeiculosExecucao_().forEach(function (v) {
+    const p = chavePlacaImportacao_(v[COL_VEIC.PLACA - 1]);
+    if (!p) return;
+    porPlaca['#' + p] = porPlaca['#' + p] === undefined ? v : 'AMBIGUO';
+  });
+  const semCadastro = [];
+  const ambiguos = [];
+  itens.forEach(function (it) {
+    const v = porPlaca['#' + it.placaArquivo];
+    if (v === undefined) { it.placa = ''; semCadastro.push(it.placaArquivo); return; }
+    if (v === 'AMBIGUO') { it.placa = ''; ambiguos.push(it.placaArquivo); return; }
+    it.placa = String(v[COL_VEIC.PLACA - 1] || '').trim();
+    it.descricao = String(v[COL_VEIC.DESCRICAO - 1] || '').trim();
+    it.centro = normalizarCentroCusto_(v[COL_VEIC.CENTRO - 1]) || '⚠ sem cadastro';
+    it.categoria = String(v[COL_VEIC.CATEGORIA - 1] || '').trim() || '⚠ sem cadastro';
+    it.inativo = String(v[COL_VEIC.ATIVO - 1] || '').trim().toUpperCase() === 'NAO';
+  });
+
+  const prontos = itens.filter(function (i) { return i.placa; });
+  return {
+    fatura: mFatura ? mFatura[1] : '',
+    emissao: mEmissao ? mEmissao[3] + '-' + mEmissao[2] + '-' + mEmissao[1] : '',
+    itens: itens,
+    total: Math.round(itens.reduce(function (t, i) { return t + i.valor; }, 0) * 100) / 100,
+    totalProntos: Math.round(prontos.reduce(function (t, i) { return t + i.valor; }, 0) * 100) / 100,
+    quantidade: itens.length,
+    prontos: prontos.length,
+    inativos: prontos.filter(function (i) { return i.inativo; }).map(function (i) { return i.placa; }),
+    duplicadas: duplicadas,
+    ignoradas: ignoradas,
+    semCadastro: semCadastro,
+    ambiguos: ambiguos,
+  };
+}
+
+function lancamentosDaFaturaPedagio_(fatura) {
+  const doc = PREFIXO_DOC_PEDAGIO_ + fatura;
+  return lerLancamentos_().filter(function (l) {
+    return String(l[L_.TIPO] || '').trim() === TIPO_PEDAGIO_ &&
+      String(l[L_.DOCUMENTO] || '').trim() === doc;
+  });
+}
+
+function webPedagioAnalisar(token, texto) {
+  exigirPerfilToken_(token, 'ADMIN');
+  const r = analisarImportacaoPedagio_(texto);
+  const p = periodoAtual_();
+  const iso = function (d) { return Utilities.formatDate(d, timezone_(), 'yyyy-MM-dd'); };
+  return {
+    fatura: r.fatura, emissao: r.emissao,
+    quantidade: r.quantidade, prontos: r.prontos, total: r.total, totalProntos: r.totalProntos,
+    duplicadas: r.duplicadas, inativos: r.inativos,
+    ignoradas: r.ignoradas.slice(0, 30), totalIgnoradas: r.ignoradas.length,
+    semCadastro: r.semCadastro.slice(0, 50), totalSemCadastro: r.semCadastro.length,
+    ambiguos: r.ambiguos,
+    jaImportada: r.fatura ? lancamentosDaFaturaPedagio_(r.fatura).length : 0,
+    amostra: r.itens.slice(0, 10),
+    periodo: { mes: normalizarMesReferencia_(param_('MES_REFERENCIA')), inicio: iso(p.inicio), fim: iso(p.fim) },
+  };
+}
+
+/** Grava um lançamento de pedágio por placa. A mesma fatura não entra duas vezes. */
+function webPedagioImportar(token, texto, fatura, dataIso) {
+  autorizarContextoWeb_(token, 'ADMIN');
+  const numero = String(fatura || '').replace(/\D/g, '');
+  if (!numero) return { ok: false, mensagem: 'Informe o número da fatura.' };
+  const data = parseDataIsoEstrita_(dataIso);
+  if (!data) return { ok: false, mensagem: 'Informe a data do lançamento.' };
+  const p = periodoAtual_();
+  const dataLanc = new Date(data.getFullYear(), data.getMonth(), data.getDate(), 12, 0, 0);
+  if (dataLanc < p.inicio || dataLanc > p.fim) {
+    return { ok: false, mensagem: 'A data precisa estar no período aberto (' + formatarData_(p.inicio) +
+      ' a ' + formatarData_(p.fim) + ').' };
+  }
+  exigirCompetenciaAberta_(normalizarMesReferencia_(param_('MES_REFERENCIA')));
+
+  const lock = LockService.getScriptLock();
+  lock.waitLock(30000);
+  try {
+    if (lancamentosDaFaturaPedagio_(numero).length) {
+      return { ok: false, mensagem: 'A fatura ' + numero + ' já foi importada. Para refazer, exclua os ' +
+        'lançamentos dela em "Corrigir / excluir lançamento" e importe de novo.' };
+    }
+    const r = analisarImportacaoPedagio_(texto);
+    const aceitos = r.itens.filter(function (i) { return i.placa; });
+    if (!aceitos.length) return { ok: false, mensagem: 'Nenhuma placa da fatura casou com o cadastro de veículos.' };
+
+    const linhas = aceitos.map(function (i) {
+      return linhaLancamento_({
+        DATA: dataLanc, PLACA: i.placa, TIPO: TIPO_PEDAGIO_, VALOR: i.valor,
+        DOCUMENTO: PREFIXO_DOC_PEDAGIO_ + numero,
+        OBSERVACAO: 'Pedágio Sem Parar • fatura ' + numero + ' • importado',
+        CENTRO: i.centro, CATEGORIA: i.categoria, ID: novoIdLancamento_(),
+      });
+    });
+    const gravacao = gravarBlocoLancamentos_(aba_(ABAS.LANCAMENTOS), linhas, { formatar: true });
+    if (!gravacao.ok) return { ok: false, mensagem: 'Pedágio NÃO importado. ' + gravacao.mensagem };
+
+    invalidarCacheLancamentos_();
+    invalidarCacheInicio_();
+    atualizarResumoSeguro_();
+    const total = aceitos.reduce(function (t, i) { return t + i.valor; }, 0);
+    // numBR_, nao toFixed: o Log e lido por gente, e em pt-BR o ponto decimal
+    // se le como separador de milhar — R$ 1234.56 vira "mil duzentos" na
+    // cabeca de quem confere. Nao da erro: mente.
+    registrarLog_('Importar pedágio', 'fatura ' + numero + ' • ' + linhas.length + ' placa(s) • R$ ' + numBR_(total, 2) +
+      (r.semCadastro.length ? ' • sem cadastro: ' + r.semCadastro.join(', ') : ''));
+    return {
+      ok: true,
+      mensagem: linhas.length + ' lançamento(s) de pedágio gravado(s) • R$ ' + numBR_(total, 2) +
+        (r.semCadastro.length ? ' • ' + r.semCadastro.length + ' placa(s) sem cadastro NÃO entraram: ' +
+          r.semCadastro.join(', ') : ''),
+    };
+  } finally { lock.releaseLock(); }
+}
+
+// ==========================================================================
+// 18_RenovacaoFrota.gs
+// ==========================================================================
+
+// Análise de renovação da frota: quais veículos já custam mais para manter do que deveriam.
+
+/**
+ * Pergunta que o relatório responde: "este veículo ainda vale a pena?".
+ *
+ * Compara, para cada veículo ativo, os ÚLTIMOS 12 MESES com os 12 ANTERIORES
+ * e com os outros veículos da MESMA categoria. Um veículo é candidato a troca
+ * quando junta vários sinais ao mesmo tempo:
+ *   - manutenção por km bem acima da categoria (o principal);
+ *   - manutenção por km subindo em relação ao ano anterior;
+ *   - reforma registrada como ativo (motor, câmbio...) nos últimos 24 meses;
+ *   - custo operacional por km acima da categoria.
+ * Um sinal sozinho não condena ninguém: um pneu caro num mês acontece com
+ * qualquer veículo. Por isso a situação vem de PONTOS, e os motivos aparecem
+ * escritos na linha, para quem decide saber de onde veio a recomendação.
+ *
+ * O cadastro não tem data nem valor de aquisição, então a análise é pelo
+ * CUSTO DE USO. Os limites ficam aqui, num lugar só, para ajuste fino.
+ */
+const RENOVACAO_ = {
+  KM_MINIMO_12M: 3000,          // abaixo disso não há base para R$/km
+  MINIMO_POR_CATEGORIA: 3,      // veículos com km suficiente para haver mediana
+  MANUT_FORTE: 1.5,             // manutenção/km >= 1,5x a mediana: 2 pontos
+  MANUT_MODERADA: 1.2,          // >= 1,2x: 1 ponto
+  CRESCIMENTO_PCT: 25,          // manutenção/km subiu 25% ou mais: 1 ponto
+  CUSTO_KM_ACIMA: 1.3,          // custo operacional/km >= 1,3x a mediana: 1 ponto
+  PONTOS_AVALIAR: 3,
+  PONTOS_ACOMPANHAR: 2,
+};
+
+const SITUACAO_RENOVACAO_ = {
+  AVALIAR: 'AVALIAR TROCA',
+  ACOMPANHAR: 'Acompanhar',
+  NORMAL: 'Normal',
+  SEM_BASE: 'Pouco uso (sem base)',
+};
+
+/** Tipos de despesa por papel na análise, comparados pela chave normalizada. */
+const TIPOS_MANUTENCAO_RENOVACAO_ = ['Oficina Despesa', 'Oficina Deb Loja', 'Pneus'];
+const TIPOS_REFORMA_RENOVACAO_ = ['Oficina Ativo'];
+
+function medianaDe_(valores) {
+  const v = valores.filter(function (x) { return isFinite(x); }).sort(function (a, b) { return a - b; });
+  if (!v.length) return null;
+  const meio = Math.floor(v.length / 2);
+  return v.length % 2 ? v[meio] : (v[meio - 1] + v[meio]) / 2;
+}
+
+/** Fim do dia de `data` deslocado `meses` para trás (dia ajustado ao fim do mês curto). */
+function recuarMeses_(data, meses) {
+  const alvo = new Date(data.getFullYear(), data.getMonth() - meses, 1, 23, 59, 59, 999);
+  const ultimoDia = new Date(alvo.getFullYear(), alvo.getMonth() + 1, 0).getDate();
+  alvo.setDate(Math.min(data.getDate(), ultimoDia));
+  return alvo;
+}
+
+/**
+ * Núcleo PURO da análise: recebe os dados já lidos e devolve um item por veículo.
+ * Separado da leitura da planilha para ser testável fora do Apps Script.
+ *
+ * @param {Array<{placa,descricao,categoria,centro}>} veiculos
+ * @param {Array<{placa,data:Date,tipo,valor,litros}>} lancamentos
+ * @param {{a:Object<string,number>, b:Object<string,number>}} km  km por placa normalizada
+ * @param {Date} fim  fim da janela mais recente
+ */
+function analisarRenovacao_(veiculos, lancamentos, km, fim) {
+  const iniA = recuarMeses_(fim, 12);   // A = (iniA, fim]
+  const iniB = recuarMeses_(fim, 24);   // B = (iniB, iniA]
+  const chaves = function (lista) { return lista.map(chaveTipoDespesa_); };
+  const manut = chaves(TIPOS_MANUTENCAO_RENOVACAO_);
+  const reforma = chaves(TIPOS_REFORMA_RENOVACAO_);
+  const foraDoCusto = chaves(TIPOS_FORA_DO_CUSTO);
+  const combustivel = chaves(TIPOS_COMBUSTIVEL);
+
+  const porPlaca = {};
+  veiculos.forEach(function (v) {
+    const chave = normalizaPlaca_(v.placa);
+    if (!chave || porPlaca[chave]) return;
+    porPlaca[chave] = {
+      placa: v.placa, descricao: v.descricao || '', categoria: v.categoria || '', centro: v.centro || '',
+      kmA: Number(km.a[chave]) || 0, kmB: Number(km.b[chave]) || 0,
+      custoA: 0, manutA: 0, manutB: 0, reformas24: 0, litrosA: 0,
+    };
+  });
+
+  lancamentos.forEach(function (l) {
+    const item = porPlaca[normalizaPlaca_(l.placa)];
+    if (!item || !ehDataReal_(l.data)) return;
+    const t = l.data.getTime();
+    const naA = t > iniA.getTime() && t <= fim.getTime();
+    const naB = t > iniB.getTime() && t <= iniA.getTime();
+    if (!naA && !naB) return;
+    const tipo = chaveTipoDespesa_(l.tipo);
+    const valor = Number(l.valor) || 0;
+    if (reforma.indexOf(tipo) !== -1) item.reformas24 += valor;
+    if (manut.indexOf(tipo) !== -1) {
+      if (naA) item.manutA += valor; else item.manutB += valor;
+    }
+    if (!naA) return;
+    if (foraDoCusto.indexOf(tipo) === -1) item.custoA += valor;
+    if (combustivel.indexOf(tipo) !== -1) item.litrosA += Number(l.litros) || 0;
+  });
+
+  const itens = Object.keys(porPlaca).map(function (k) { return porPlaca[k]; });
+  itens.forEach(function (i) {
+    i.comBase = i.kmA >= RENOVACAO_.KM_MINIMO_12M;
+    i.custoKmA = i.kmA > 0 ? i.custoA / i.kmA : null;
+    i.manutKmA = i.kmA > 0 ? i.manutA / i.kmA : null;
+    i.manutKmB = i.kmB >= RENOVACAO_.KM_MINIMO_12M ? i.manutB / i.kmB : null;
+    i.variacaoPct = i.manutKmA !== null && i.manutKmB ? (i.manutKmA / i.manutKmB - 1) * 100 : null;
+    i.kmPorLitro = i.litrosA > 0 && i.kmA > 0 ? i.kmA / i.litrosA : null;
+  });
+
+  // Medianas por categoria, só com quem tem km suficiente.
+  const categorias = {};
+  itens.filter(function (i) { return i.comBase; }).forEach(function (i) {
+    const c = categorias[i.categoria] || (categorias[i.categoria] = { manut: [], custo: [] });
+    c.manut.push(i.manutKmA);
+    c.custo.push(i.custoKmA);
+  });
+
+  itens.forEach(function (i) {
+    const c = categorias[i.categoria];
+    const temGrupo = c && c.manut.length >= RENOVACAO_.MINIMO_POR_CATEGORIA;
+    const medManut = temGrupo ? medianaDe_(c.manut) : null;
+    const medCusto = temGrupo ? medianaDe_(c.custo) : null;
+    i.indiceManut = i.comBase && medManut ? i.manutKmA / medManut : null;
+    i.indiceCusto = i.comBase && medCusto ? i.custoKmA / medCusto : null;
+
+    i.pontos = 0;
+    i.motivos = [];
+    if (!i.comBase) {
+      i.situacao = SITUACAO_RENOVACAO_.SEM_BASE;
+      i.motivos.push('menos de ' + RENOVACAO_.KM_MINIMO_12M + ' km em 12 meses');
+      return;
+    }
+    if (i.indiceManut !== null && i.indiceManut >= RENOVACAO_.MANUT_FORTE) {
+      i.pontos += 2; i.motivos.push('manutenção/km ' + i.indiceManut.toFixed(1).replace('.', ',') + 'x a categoria');
+    } else if (i.indiceManut !== null && i.indiceManut >= RENOVACAO_.MANUT_MODERADA) {
+      i.pontos += 1; i.motivos.push('manutenção/km ' + i.indiceManut.toFixed(1).replace('.', ',') + 'x a categoria');
+    }
+    if (i.variacaoPct !== null && i.variacaoPct >= RENOVACAO_.CRESCIMENTO_PCT) {
+      i.pontos += 1; i.motivos.push('manutenção/km subiu ' + Math.round(i.variacaoPct) + '% no ano');
+    }
+    if (i.reformas24 > 0) {
+      i.pontos += 1; i.motivos.push('reforma (ativo) nos últimos 24 meses');
+    }
+    if (i.indiceCusto !== null && i.indiceCusto >= RENOVACAO_.CUSTO_KM_ACIMA) {
+      i.pontos += 1; i.motivos.push('custo/km ' + i.indiceCusto.toFixed(1).replace('.', ',') + 'x a categoria');
+    }
+    if (!temGrupo) i.motivos.push('categoria com poucos veículos para comparar');
+    i.situacao = i.pontos >= RENOVACAO_.PONTOS_AVALIAR ? SITUACAO_RENOVACAO_.AVALIAR
+      : i.pontos >= RENOVACAO_.PONTOS_ACOMPANHAR ? SITUACAO_RENOVACAO_.ACOMPANHAR
+        : SITUACAO_RENOVACAO_.NORMAL;
+  });
+
+  const ordemSituacao = [SITUACAO_RENOVACAO_.AVALIAR, SITUACAO_RENOVACAO_.ACOMPANHAR,
+    SITUACAO_RENOVACAO_.NORMAL, SITUACAO_RENOVACAO_.SEM_BASE];
+  itens.sort(function (a, b) {
+    const s = ordemSituacao.indexOf(a.situacao) - ordemSituacao.indexOf(b.situacao);
+    if (s) return s;
+    if (b.pontos !== a.pontos) return b.pontos - a.pontos;
+    return (b.manutKmA || 0) - (a.manutKmA || 0);
+  });
+  return { itens: itens, iniA: iniA, iniB: iniB, fim: fim };
+}
+
+/** Relatório "Renovação da frota (custo de manter)": lê a base e formata a tabela. */
+function relatorioRenovacaoFrota_(centro, categoria, placa, periodoEscolhido) {
+  const janela = intervaloDeDatas_(periodoEscolhido);
+  const hoje = new Date();
+  const fim = janela.ativo && janela.fim
+    ? janela.fim
+    : new Date(hoje.getFullYear(), hoje.getMonth(), hoje.getDate(), 23, 59, 59, 999);
+
+  const veiculos = dadosVeiculosExecucao_()
+    .filter(function (v) {
+      if (!String(v[COL_VEIC.PLACA - 1] || '').trim()) return false;
+      if (String(v[COL_VEIC.ATIVO - 1] || '').trim().toUpperCase() === 'NAO') return false;
+      if (placa && normalizaPlaca_(v[COL_VEIC.PLACA - 1]) !== placa) return false;
+      if (centro && normalizarCentroCusto_(v[COL_VEIC.CENTRO - 1]) !== centro) return false;
+      return true;
+    })
+    .map(function (v) {
+      return {
+        placa: String(v[COL_VEIC.PLACA - 1]).trim(),
+        descricao: textoSemErro_(v[COL_VEIC.DESCRICAO - 1]),
+        categoria: textoSemErro_(v[COL_VEIC.CATEGORIA - 1]),
+        centro: normalizarCentroCusto_(v[COL_VEIC.CENTRO - 1]),
+      };
+    });
+
+  // A mediana da categoria precisa da frota toda da categoria, mesmo quando o
+  // usuário filtrou uma placa ou um centro: comparar o veículo só com ele
+  // mesmo daria sempre 1,0x. O filtro de categoria, esse sim, define o grupo.
+  const todosDaCategoria = dadosVeiculosExecucao_()
+    .filter(function (v) {
+      return String(v[COL_VEIC.PLACA - 1] || '').trim() &&
+        String(v[COL_VEIC.ATIVO - 1] || '').trim().toUpperCase() !== 'NAO';
+    })
+    .map(function (v) {
+      return {
+        placa: String(v[COL_VEIC.PLACA - 1]).trim(),
+        descricao: textoSemErro_(v[COL_VEIC.DESCRICAO - 1]),
+        categoria: textoSemErro_(v[COL_VEIC.CATEGORIA - 1]),
+        centro: normalizarCentroCusto_(v[COL_VEIC.CENTRO - 1]),
+      };
+    });
+
+  const lancamentos = lerLancamentos_().map(function (l) {
+    return { placa: l[L_.PLACA], data: l[L_.DATA], tipo: l[L_.TIPO], valor: l[L_.VALOR], litros: l[L_.LITROS] };
+  });
+  const iniA = recuarMeses_(fim, 12);
+  const iniB = recuarMeses_(fim, 24);
+  const km = {
+    a: kmRodadoPorPlaca_(iniA.getTime() + 1, fim.getTime()),
+    b: kmRodadoPorPlaca_(iniB.getTime() + 1, iniA.getTime()),
+  };
+
+  const analise = analisarRenovacao_(todosDaCategoria, lancamentos, km, fim);
+  const mostrar = {};
+  veiculos.forEach(function (v) { mostrar[normalizaPlaca_(v.placa)] = true; });
+  const itens = analise.itens.filter(function (i) {
+    return mostrar[normalizaPlaca_(i.placa)] && (!categoria || categoriaCasa_(i.categoria, categoria));
+  });
+
+  const nulo = function (v) { return v === null || v === undefined ? '' : v; };
+  return {
+    colunas: [col_('Situação'), col_('Motivos'), col_('Placa / ID'), col_('Veículo'), col_('Categoria'),
+      col_('Centro de Custo'), col_('KM 12 meses', 'numero'), col_('Custo operacional 12m', 'moeda'),
+      col_('R$/KM 12m', 'moeda3'), col_('Manutenção 12m', 'moeda'), col_('Manutenção R$/KM 12m', 'moeda3'),
+      col_('Manutenção R$/KM 12m anteriores', 'moeda3'), col_('Variação manutenção/KM', 'decimal'),
+      col_('Manutenção vs categoria (x)', 'media'), col_('Reformas 24m (ativo)', 'moeda'),
+      col_('KM/L 12m', 'media')],
+    linhas: itens.map(function (i) {
+      // Motivos nunca vazio: a tela destaca como "bloco" a linha cuja 2ª célula é vazia.
+      return [i.situacao, i.motivos.join('; ') || '—', i.placa, i.descricao, i.categoria, i.centro,
+        i.kmA, i.custoA, nulo(i.custoKmA), i.manutA, nulo(i.manutKmA), nulo(i.manutKmB),
+        i.variacaoPct === null ? '' : Math.round(i.variacaoPct * 100) / 100,
+        nulo(i.indiceManut), i.reformas24, nulo(i.kmPorLitro)];
+    }),
+    totais: null,
+    mensagem: itens.length ? '' : 'Nenhum veículo ativo para analisar com esses filtros.',
+    titulo: 'Últimos 12 meses: ' + formatarData_(new Date(analise.iniA.getTime() + 1)) + ' a ' +
+      formatarData_(analise.fim) + '. Comparação com os 12 meses anteriores e com a mediana da categoria.',
+  };
+}
+
+// ==========================================================================
+// 19_Arquivamento.gs
+// ==========================================================================
+
+// Arquivamento de anos antigos: tira da base os lançamentos e cargas de anos fechados.
+
+/**
+ * Por quê: a cada tela, o sistema lê a aba Lançamentos inteira. Com a frota
+ * atual ela cresce dezenas de milhares de linhas por ano, e tudo fica mais
+ * lento. Os anos antigos vão para uma planilha de arquivo, no Drive, e saem
+ * da base de trabalho.
+ *
+ * Regras de segurança, nesta ordem:
+ *  1. Só arquiva ano INTEIRO, mais antigo que ANOS_MANTER_BASE_ (2 anos
+ *     contados da competência aberta), e com TODAS as competências fechadas.
+ *     Os 24 meses mantidos são os que o relatório de renovação usa.
+ *  2. Antes de tudo, backup completo validado (criarBackupSistema_). Sem
+ *     backup, não arquiva.
+ *  3. Grava o arquivo e CONFERE a cópia (quantidade de linhas e somas)
+ *     antes de apagar qualquer coisa da base.
+ *  4. Tanque: o saldo é recalculado de todo o histórico de cargas e
+ *     abastecimentos internos. Por isso entra uma carga "SALDO-ABERTURA" com
+ *     o saldo (litros e R$) do fim do último ano arquivado, e o preço da
+ *     última carga fica guardado à parte (estadoTanque_ o usa). O saldo e o
+ *     custo do tanque continuam exatamente os mesmos depois do arquivamento.
+ *  5. Lacre: os meses arquivados continuam com o lacre no Histórico, mas a
+ *     conferência pula esses meses (os dados estão no arquivo, com cópia do
+ *     lacre). As abas "Fechado AAAA-MM" desses meses vão para o arquivo.
+ *
+ * O Odômetro NÃO é arquivado: é pequeno, e o km de cada veículo depende da
+ * continuidade das leituras.
+ */
+const ANOS_MANTER_BASE_ = 2;
+const PROP_ARQUIVOS_FROTA_ = 'ARQUIVOS_FROTA';
+const PROP_PRECO_ABERTURA_PREFIXO_ = 'TANQUE_PRECO_ABERTURA_';
+const DOC_SALDO_ABERTURA_ = 'SALDO-ABERTURA';
+
+function ehSaldoAbertura_(documento) {
+  return String(documento || '').trim().toUpperCase().indexOf(DOC_SALDO_ABERTURA_) === 0;
+}
+
+/** Preço da última carga real antes do arquivamento, por produto (ou 0). */
+function precoAberturaTanque_(produto) {
+  try {
+    const bruto = PropertiesService.getScriptProperties()
+      .getProperty(PROP_PRECO_ABERTURA_PREFIXO_ + String(produto || '').trim().toUpperCase());
+    const dados = bruto ? JSON.parse(bruto) : null;
+    return dados && Number(dados.preco) > 0 ? Number(dados.preco) : 0;
+  } catch (e) {
+    console.warn('precoAberturaTanque_: ' + e.message);
+    return 0;
+  }
+}
+
+function arquivosRegistrados_() {
+  try {
+    return JSON.parse(PropertiesService.getScriptProperties().getProperty(PROP_ARQUIVOS_FROTA_) || '{}') || {};
+  } catch (e) {
+    console.warn('arquivosRegistrados_: ' + e.message);
+    return {};
+  }
+}
+
+/** Competências ('AAAA-MM') que já estão num arquivo. */
+function mesesArquivados_() {
+  const meses = {};
+  const registros = arquivosRegistrados_();
+  Object.keys(registros).forEach(function (k) {
+    (registros[k].meses || []).forEach(function (m) { meses[m] = true; });
+  });
+  return meses;
+}
+
+/**
+ * Último ano que pode ser arquivado, dada a competência aberta ('AAAA-MM').
+ * O ano inteiro precisa estar antes dos ANOS_MANTER_BASE_ * 12 meses mantidos.
+ * Ex.: aberta 2026-12 -> mantém de 2024-12 em diante -> arquiva até 2023.
+ */
+function anoLimiteArquivo_(mesAberto) {
+  const m = /^(\d{4})-(\d{2})$/.exec(String(mesAberto || ''));
+  if (!m) throw new Error('Competência aberta inválida: ' + mesAberto);
+  const primeiroMantido = Number(m[1]) * 12 + (Number(m[2]) - 1) - ANOS_MANTER_BASE_ * 12;
+  // Ano Y pode sair se dezembro de Y (Y*12+11) for anterior ao primeiro mês mantido.
+  return Math.ceil((primeiroMantido - 11) / 12) - 1;
+}
+
+/** Separa as linhas que saem (data anterior ao corte) das que ficam. PURA. */
+function separarLinhasArquivo_(linhas, indiceData, indicePlaca, corte) {
+  const sai = [], fica = [];
+  linhas.forEach(function (l) {
+    const data = l[indiceData];
+    const temChave = indicePlaca === null || String(l[indicePlaca] == null ? '' : l[indicePlaca]).trim() !== '';
+    if (temChave && ehDataReal_(data) && data.getTime() < corte.getTime()) sai.push(l);
+    else if (l.some(function (c) { return String(c == null ? '' : c).trim() !== ''; })) fica.push(l);
+  });
+  return { sai: sai, fica: fica };
+}
+
+function somaColuna_(linhas, indice) {
+  return linhas.reduce(function (t, l) { return t + (Number(l[indice]) || 0); }, 0);
+}
+
+/** O que sairia da base arquivando tudo até o fim de `anoAte`. Não grava nada. */
+function previaArquivamento_(anoAte) {
+  const mesAberto = normalizarMesReferencia_(param_('MES_REFERENCIA'));
+  const limite = anoLimiteArquivo_(mesAberto);
+  const ano = Number(anoAte);
+  const bloqueios = [];
+  if (!isFinite(ano) || ano < 2000) bloqueios.push('Ano inválido.');
+  if (ano > limite) {
+    bloqueios.push('Com a competência aberta em ' + mesAberto + ', o sistema mantém os últimos ' +
+      ANOS_MANTER_BASE_ + ' anos: o último ano que pode ser arquivado é ' + limite + '.');
+  }
+  const corte = new Date(ano + 1, 0, 1, 0, 0, 0, 0);
+
+  invalidarCacheLancamentos_();
+  const lancamentos = lerLancamentos_().filter(function (l) {
+    return ehDataReal_(l[L_.DATA]) && l[L_.DATA].getTime() < corte.getTime();
+  });
+  const meses = {};
+  const porAno = {};
+  lancamentos.forEach(function (l) {
+    const mes = mesCompetenciaDaData_(l[L_.DATA]);
+    meses[mes] = true;
+    const a = mes.slice(0, 4);
+    const r = porAno[a] || (porAno[a] = { ano: a, lancamentos: 0, valor: 0 });
+    r.lancamentos++;
+    r.valor += Number(l[L_.VALOR]) || 0;
+  });
+  const fechadas = competenciasFechadas_();
+  const abertos = Object.keys(meses).filter(function (m) { return !fechadas[m]; }).sort();
+  if (abertos.length) {
+    bloqueios.push('Competências sem fechamento: ' + abertos.join(', ') + '. Só se arquiva mês fechado.');
+  }
+
+  const cargas = lerCargasBomba_().filter(function (c) { return c[COL_CARGA.DATA - 1] < corte; });
+  const produtos = {};
+  lerCargasBomba_().forEach(function (c) { produtos[String(c[COL_CARGA.PRODUTO - 1] || '').trim().toUpperCase()] = true; });
+  const fimDoAno = new Date(corte.getTime() - 1);
+  const tanques = Object.keys(produtos).filter(Boolean).map(function (p) {
+    const t = estadoTanque_(p, fimDoAno);
+    return { produto: p, litros: t.litros, valor: t.valor, precoLitro: t.precoLitro, custoMedio: t.custoMedio };
+  });
+
+  // Os meses do Histórico até o ano arquivado também entram (mesmo sem
+  // lançamento): o lacre e a aba "Fechado" deles vão junto para o arquivo.
+  const hist = ss_().getSheetByName(ABAS.HISTORICO);
+  const todosMeses = {};
+  Object.keys(meses).forEach(function (m) { todosMeses[m] = true; });
+  if (hist && hist.getLastRow() >= 2) {
+    hist.getRange(2, 1, hist.getLastRow() - 1, 1).getDisplayValues().forEach(function (l) {
+      const m = String(l[0] || '').trim();
+      if (/^\d{4}-\d{2}$/.test(m) && Number(m.slice(0, 4)) <= ano) todosMeses[m] = true;
+    });
+  }
+  const listaMeses = Object.keys(todosMeses).sort();
+  if (!lancamentos.length && !cargas.length) bloqueios.push('Não há lançamentos nem cargas até ' + ano + '.');
+  return {
+    anoAte: ano,
+    anoLimite: limite,
+    mesAberto: mesAberto,
+    corte: corte,
+    meses: listaMeses,
+    porAno: Object.keys(porAno).sort().map(function (k) { return porAno[k]; }),
+    qtdLancamentos: lancamentos.length,
+    valor: Math.round(somaColuna_(lancamentos, L_.VALOR) * 100) / 100,
+    litros: somaColuna_(lancamentos, L_.LITROS),
+    qtdCargas: cargas.length,
+    tanques: tanques,
+    abasFechado: listaMeses.filter(function (m) { return !!ss_().getSheetByName('Fechado ' + m); }),
+    bloqueios: bloqueios,
+    podeArquivar: bloqueios.length === 0,
+  };
+}
+
+/** Executa o arquivamento. Chamar só com sessão ADMIN autorizada. */
+function executarArquivamento_(anoAte) {
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(30000)) {
+    return { ok: false, mensagem: 'O sistema está ocupado com outra gravação. Tente em alguns minutos.' };
+  }
+  let backup = null;
+  try {
+    const previa = previaArquivamento_(anoAte);
+    if (!previa.podeArquivar) return { ok: false, mensagem: previa.bloqueios.join(' ') };
+    const corte = previa.corte;
+
+    // 1) Backup validado. Se falhar, lança e nada foi tocado.
+    backup = criarBackupSistema_('Antes de arquivar até ' + previa.anoAte);
+
+    // 2) Lê a base crua.
+    const planilha = ss_();
+    const abaLanc = aba_(ABAS.LANCAMENTOS);
+    const nLanc = quantidadeLancamentosReais_();
+    const dadosLanc = nLanc > 0 ? abaLanc.getRange(2, 1, nLanc, TOTAL_COL_LANC).getValues() : [];
+    const cabLanc = abaLanc.getRange(1, 1, 1, TOTAL_COL_LANC).getDisplayValues()[0];
+    const lanc = separarLinhasArquivo_(dadosLanc, L_.DATA, L_.PLACA, corte);
+
+    // Conferência com a prévia: se alguém gravou no meio, para.
+    const valorSai = Math.round(somaColuna_(lanc.sai, L_.VALOR) * 100) / 100;
+    if (lanc.sai.length !== previa.qtdLancamentos || Math.abs(valorSai - previa.valor) > 0.005) {
+      return { ok: false, mensagem: 'A base mudou durante a preparação (' + lanc.sai.length + ' x ' +
+        previa.qtdLancamentos + ' lançamentos). Nada foi arquivado; tente de novo.' };
+    }
+
+    const abaCarga = aba_(ABAS.CARGA_BOMBA);
+    const largCarga = totalColunas_(COL_CARGA);
+    const nCarga = Math.max(abaCarga.getLastRow() - 1, 0);
+    const dadosCarga = nCarga > 0 ? abaCarga.getRange(2, 1, nCarga, largCarga).getValues() : [];
+    const cabCarga = abaCarga.getRange(1, 1, 1, largCarga).getDisplayValues()[0];
+    const carga = separarLinhasArquivo_(dadosCarga, COL_CARGA.DATA - 1, COL_CARGA.PRODUTO - 1, corte);
+
+    // 3) Planilha de arquivo, na pasta dos backups.
+    const carimbo = Utilities.formatDate(new Date(), timezone_(), 'yyyy-MM-dd_HH-mm');
+    const nomeArquivo = 'Frota - Arquivo até ' + previa.anoAte + ' (' + carimbo + ')';
+    const arq = SpreadsheetApp.create(nomeArquivo);
+    DriveApp.getFileById(arq.getId()).moveTo(pastaBackupsSistema_());
+
+    const escrever = function (nome, cabecalho, linhas) {
+      const aba = arq.insertSheet(nome);
+      const largura = cabecalho.length;
+      aba.getRange(1, 1, 1, largura).setValues([cabecalho]).setFontWeight('bold');
+      if (linhas.length) aba.getRange(2, 1, linhas.length, largura).setValues(linhas);
+      aba.setFrozenRows(1);
+      return aba;
+    };
+    // A competência (coluna J, fórmula na base) vai como valor no arquivo.
+    const lancArquivo = lanc.sai.map(function (l) {
+      const c = l.slice();
+      c[L_.PERIODO] = mesCompetenciaDaData_(l[L_.DATA]);
+      return c;
+    });
+    escrever('Lançamentos', cabLanc, lancArquivo);
+    const cargaArquivo = carga.sai.map(function (l) {
+      const c = l.slice();
+      c[COL_CARGA.PRECO_LITRO - 1] = precoLitroCarga_(c[COL_CARGA.QUANTIDADE - 1], c[COL_CARGA.VALOR - 1]);
+      return c;
+    });
+    escrever('Carga na Bomba', cabCarga, cargaArquivo);
+
+    const mesesSet = {};
+    previa.meses.forEach(function (m) { mesesSet[m] = true; });
+    const hist = planilha.getSheetByName(ABAS.HISTORICO);
+    const lacres = [];
+    if (hist && hist.getLastRow() >= 2) {
+      hist.getRange(2, 1, hist.getLastRow() - 1, 6).getValues().forEach(function (l) {
+        let mes = '';
+        try { mes = normalizarMesReferencia_(l[0]); } catch (e) { return; }
+        if (mesesSet[mes]) lacres.push([mes].concat(l.slice(1, 6)));
+      });
+    }
+    escrever('Lacres', ['Competência', 'Total', 'Qtd lançamentos', 'Hash', 'Fechado em', 'Responsável'], lacres);
+    escrever('Resumo', ['Item', 'Valor'], [
+      ['Arquivado até', String(previa.anoAte)],
+      ['Competências', previa.meses.join(', ')],
+      ['Lançamentos', lanc.sai.length],
+      ['Valor dos lançamentos', valorSai],
+      ['Cargas na bomba', carga.sai.length],
+      ['Saldo de abertura deixado na base', previa.tanques.map(function (t) {
+        return t.produto + ': ' + t.litros.toFixed(3) + ' L / R$ ' + t.valor.toFixed(2);
+      }).join(' • ') || '—'],
+      ['Backup feito antes', backup.nome],
+      ['Arquivado por', emailContextoAtual_()],
+      ['Arquivado em', new Date()],
+      ['Versão do sistema', VERSAO_SISTEMA],
+    ]);
+    previa.abasFechado.forEach(function (nome) {
+      const origem = planilha.getSheetByName('Fechado ' + nome);
+      if (origem) origem.copyTo(arq).setName('Fechado ' + nome);
+    });
+    const padrao = arq.getSheetByName('Sheet1') || arq.getSheetByName('Página1') || arq.getSheets()[0];
+    if (padrao && arq.getSheets().length > 1 && padrao.getLastRow() === 0) arq.deleteSheet(padrao);
+    SpreadsheetApp.flush();
+
+    // 4) Confere a cópia ANTES de apagar qualquer coisa da base.
+    const conferir = function (nome, esperadas, indiceValor, valorEsperado) {
+      const aba = arq.getSheetByName(nome);
+      const n = Math.max(aba.getLastRow() - 1, 0);
+      if (n !== esperadas) throw new Error('arquivo "' + nome + '" com ' + n + ' linhas, esperado ' + esperadas);
+      if (indiceValor === null || !n) return;
+      const soma = somaColuna_(aba.getRange(2, indiceValor + 1, n, 1).getValues(), 0);
+      if (Math.abs(soma - valorEsperado) > 0.005) {
+        throw new Error('soma do arquivo "' + nome + '" não confere (' + soma.toFixed(2) + ' x ' + valorEsperado.toFixed(2) + ')');
+      }
+    };
+    conferir('Lançamentos', lanc.sai.length, L_.VALOR, valorSai);
+    conferir('Carga na Bomba', carga.sai.length, COL_CARGA.VALOR - 1, somaColuna_(carga.sai, COL_CARGA.VALOR - 1));
+
+    // 5) Compacta a base: o que fica sobe, o resto da faixa é limpo.
+    //    A coluna J (competência) é fórmula e não é escrita, como em removerLinhaLancamento_.
+    const blocosLanc = [[1, COL_LANC.PERIODO - 1], [COL_LANC.PERIODO + 1, TOTAL_COL_LANC - COL_LANC.PERIODO]];
+    reescreverFaixa_(abaLanc, blocosLanc, lanc.fica, nLanc);
+
+    const fimDoAno = new Date(previa.anoAte, 11, 31, 23, 59, 59, 0);
+    const props = PropertiesService.getScriptProperties();
+    const aberturas = previa.tanques.filter(function (t) { return t.litros > 0.0005; }).map(function (t) {
+      props.setProperty(PROP_PRECO_ABERTURA_PREFIXO_ + t.produto,
+        JSON.stringify({ preco: t.precoLitro, ate: previa.anoAte }));
+      const linha = new Array(largCarga).fill('');
+      linha[COL_CARGA.DATA - 1] = fimDoAno;
+      linha[COL_CARGA.DOCUMENTO - 1] = DOC_SALDO_ABERTURA_ + ' ' + previa.anoAte;
+      linha[COL_CARGA.PRODUTO - 1] = t.produto;
+      linha[COL_CARGA.QUANTIDADE - 1] = Math.round(t.litros * 1000) / 1000;
+      linha[COL_CARGA.VALOR - 1] = Math.round(t.valor * 100) / 100;
+      linha[COL_CARGA.OBSERVACAO - 1] = 'Saldo do tanque em ' + formatarData_(fimDoAno) +
+        ', trazido do arquivo "' + nomeArquivo + '". Não exclua: o saldo atual depende desta linha.';
+      return linha;
+    });
+    const blocosCarga = [[1, COL_CARGA.PRECO_LITRO - 1],
+      [COL_CARGA.PRECO_LITRO + 1, largCarga - COL_CARGA.PRECO_LITRO]];
+    reescreverFaixa_(abaCarga, blocosCarga, aberturas.concat(carga.fica), nCarga);
+
+    previa.abasFechado.forEach(function (nome) {
+      const aba = planilha.getSheetByName('Fechado ' + nome);
+      if (aba) planilha.deleteSheet(aba);
+    });
+
+    // 6) Registra o arquivo. A conferência de lacre passa a pular esses meses.
+    const registros = arquivosRegistrados_();
+    registros[String(previa.anoAte) + '_' + carimbo] = {
+      id: arq.getId(), url: arq.getUrl(), nome: nomeArquivo, ate: previa.anoAte, meses: previa.meses,
+      lancamentos: lanc.sai.length, valor: valorSai, cargas: carga.sai.length,
+      em: new Date().toISOString(), por: emailContextoAtual_(), backup: backup.nome,
+    };
+    props.setProperty(PROP_ARQUIVOS_FROTA_, JSON.stringify(registros));
+
+    invalidarCacheLancamentos_();
+    invalidarCacheInicio_();
+    invalidarCacheSaude_();
+    SpreadsheetApp.flush();
+    registrarLog_('Arquivar anos antigos', 'até ' + previa.anoAte + ' • ' + lanc.sai.length + ' lançamento(s) • R$ ' +
+      valorSai.toFixed(2) + ' • ' + carga.sai.length + ' carga(s) • arquivo ' + nomeArquivo + ' • backup ' + backup.nome);
+    return {
+      ok: true,
+      mensagem: 'Arquivado até ' + previa.anoAte + ': ' + lanc.sai.length + ' lançamento(s) e ' + carga.sai.length +
+        ' carga(s) foram para "' + nomeArquivo + '". Backup feito antes: ' + backup.nome + '.',
+      url: arq.getUrl(),
+      nome: nomeArquivo,
+    };
+  } catch (e) {
+    registrarLog_('Falha ao arquivar', 'até ' + anoAte + ' • ' + e.message + (backup ? ' • backup ' + backup.nome : ''));
+    return {
+      ok: false,
+      mensagem: 'O arquivamento parou: ' + e.message + '. ' + (backup
+        ? 'Se a base parecer incompleta, restaure o backup "' + backup.nome + '".'
+        : 'Nada foi alterado na base.'),
+    };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/**
+ * Escreve `linhas` a partir da linha 2, só nas colunas dos `blocos`
+ * ([coluna inicial, largura]), e limpa o que sobrar até a última linha usada.
+ */
+function reescreverFaixa_(aba, blocos, linhas, ocupadasAntes) {
+  blocos.forEach(function (b) {
+    const colIni = b[0], largura = b[1];
+    if (largura < 1) return;
+    if (linhas.length) {
+      aba.getRange(2, colIni, linhas.length, largura).setValues(linhas.map(function (l) {
+        return l.slice(colIni - 1, colIni - 1 + largura);
+      }));
+    }
+    const sobra = ocupadasAntes - linhas.length;
+    if (sobra > 0) aba.getRange(2 + linhas.length, colIni, sobra, largura).clearContent();
+  });
+}
+
+// ------------------------------------------------------------------- web
+
+function webArquivoPrevia(token, anoAte) {
+  autorizarContextoWeb_(token, 'ADMIN');
+  const mesAberto = normalizarMesReferencia_(param_('MES_REFERENCIA'));
+  const limite = anoLimiteArquivo_(mesAberto);
+  const ano = anoAte ? Number(anoAte) : limite;
+  const previa = previaArquivamento_(ano);
+  const registros = arquivosRegistrados_();
+  return {
+    previa: {
+      anoAte: previa.anoAte, anoLimite: previa.anoLimite, mesAberto: previa.mesAberto,
+      meses: previa.meses, porAno: previa.porAno, qtdLancamentos: previa.qtdLancamentos,
+      valor: previa.valor, qtdCargas: previa.qtdCargas, tanques: previa.tanques,
+      abasFechado: previa.abasFechado.length, bloqueios: previa.bloqueios, podeArquivar: previa.podeArquivar,
+    },
+    anosManter: ANOS_MANTER_BASE_,
+    arquivos: Object.keys(registros).sort().reverse().map(function (k) {
+      const r = registros[k];
+      return { nome: r.nome, url: r.url, ate: r.ate, lancamentos: r.lancamentos, valor: r.valor,
+        cargas: r.cargas, em: r.em, por: r.por };
+    }),
+  };
+}
+
+function webArquivoExecutar(token, anoAte, confirmacao) {
+  autorizarContextoWeb_(token, 'ADMIN');
+  const ano = Number(anoAte);
+  if (String(confirmacao || '').trim().toUpperCase() !== 'ARQUIVAR ' + ano) {
+    return { ok: false, mensagem: 'Confirmação inválida. Digite exatamente: ARQUIVAR ' + ano };
+  }
+  return executarArquivamento_(ano);
+}
+
+// ==========================================================================
+// 20_Preventiva.gs
+// ==========================================================================
+
+// Manutenção preventiva: plano por categoria, registro do que foi feito e vencimentos.
+
+/**
+ * Como funciona:
+ *  - Plano de Manutenção (aba): para cada categoria de veículo (ou TODAS),
+ *    cada serviço e seu intervalo em km e/ou em meses. O que vencer primeiro vale.
+ *  - Manutenções Realizadas (aba): data, placa, serviço e km de cada serviço feito.
+ *  - O km atual vem da última leitura do Odômetro, que o sistema já recebe a
+ *    cada abastecimento. O vencimento é CALCULADO a cada consulta: nada a
+ *    manter em dia à mão.
+ *
+ * Um plano específico da categoria substitui o de TODAS para o mesmo serviço
+ * (ex.: caminhões trocam óleo a cada 20.000 km, o resto a cada 10.000).
+ */
+const AVISO_PREVENTIVA_KM_ = 1000;     // "a vencer" quando faltar até isto
+const AVISO_PREVENTIVA_DIAS_ = 15;
+const CATEGORIA_TODAS_ = 'TODAS';
+const MAX_ITENS_PLANO_ = 200;
+
+const SITUACAO_PREVENTIVA_ = {
+  VENCIDA: 'VENCIDA',
+  A_VENCER: 'A VENCER',
+  EM_DIA: 'EM DIA',
+  SEM_REGISTRO: 'SEM REGISTRO',
+};
+
+
+/** Sugestão inicial; o ADMIN ajusta na tela. */
+const PLANO_PREVENTIVA_SUGERIDO_ = [
+  [CATEGORIA_TODAS_, 'Troca de óleo e filtro', 10000, 6],
+  [CATEGORIA_TODAS_, 'Revisão geral', 20000, 12],
+  [CATEGORIA_TODAS_, 'Rodízio de pneus', 10000, ''],
+  [CATEGORIA_TODAS_, 'Filtro de ar', 30000, ''],
+];
+
+function chaveServico_(s) {
+  return chaveTipoDespesa_(s);
+}
+
+function garantirAbasPreventiva_() {
+  [[ABAS.PLANO_MANUTENCAO, CAB_PLANO_MANUT_], [ABAS.MANUTENCOES_REALIZADAS, CAB_MANUT_FEITAS_]]
+    .forEach(function (par) {
+      const aba = aba_(par[0], true);
+      if (aba.getLastRow() < 1) {
+        aba.getRange(1, 1, 1, par[1].length).setValues([par[1]]);
+        estilizarCabecalho_(aba.getRange(1, 1, 1, par[1].length));
+        aba.setFrozenRows(1);
+      }
+    });
+}
+
+function lerPlanoManutencao_() {
+  const aba = ss_().getSheetByName(ABAS.PLANO_MANUTENCAO);
+  if (!aba || aba.getLastRow() < 2) return [];
+  return aba.getRange(2, 1, aba.getLastRow() - 1, CAB_PLANO_MANUT_.length).getValues()
+    .map(function (l) {
+      return {
+        categoria: String(l[0] || '').trim() || CATEGORIA_TODAS_,
+        servico: String(l[1] || '').trim(),
+        km: Number(l[2]) > 0 ? Number(l[2]) : null,
+        meses: Number(l[3]) > 0 ? Number(l[3]) : null,
+        ativo: String(l[4] || 'SIM').trim().toUpperCase() !== 'NAO',
+      };
+    })
+    .filter(function (p) { return p.servico && p.ativo && (p.km || p.meses); });
+}
+
+function lerManutencoesRealizadas_() {
+  const aba = ss_().getSheetByName(ABAS.MANUTENCOES_REALIZADAS);
+  if (!aba || aba.getLastRow() < 2) return [];
+  return aba.getRange(2, 1, aba.getLastRow() - 1, CAB_MANUT_FEITAS_.length).getValues()
+    .map(function (l, i) {
+      return {
+        linha: i + 2, data: l[0], placa: String(l[1] || '').trim(), servico: String(l[2] || '').trim(),
+        km: l[3] === '' || l[3] === null ? null : Number(l[3]), observacao: String(l[4] || ''),
+        por: String(l[5] || ''), id: String(l[7] || ''),
+      };
+    })
+    .filter(function (r) { return r.placa && r.servico && ehDataReal_(r.data); });
+}
+
+/** Plano que vale para uma categoria: o específico substitui o de TODAS no mesmo serviço. */
+function planoDaCategoria_(plano, categoria) {
+  const cat = String(categoria || '').trim().toUpperCase();
+  const porServico = {};
+  plano.forEach(function (p) {
+    const pc = p.categoria.toUpperCase();
+    if (pc !== CATEGORIA_TODAS_ && pc !== cat) return;
+    const k = chaveServico_(p.servico);
+    if (!porServico[k] || pc !== CATEGORIA_TODAS_) porServico[k] = p;
+  });
+  return Object.keys(porServico).map(function (k) { return porServico[k]; });
+}
+
+function somarMeses_(data, meses) {
+  const d = new Date(data.getFullYear(), data.getMonth() + meses, 1, 12, 0, 0, 0);
+  const ultimo = new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate();
+  d.setDate(Math.min(data.getDate(), ultimo));
+  return d;
+}
+
+/**
+ * Núcleo PURO: um item por veículo x serviço do plano.
+ * @param veiculos [{placa, descricao, categoria, centro}]
+ * @param plano    saída de lerPlanoManutencao_
+ * @param feitas   saída de lerManutencoesRealizadas_
+ * @param kmAtual  { PLACA_NORMALIZADA: {km, data} }
+ * @param hoje     Date
+ */
+function calcularPreventiva_(veiculos, plano, feitas, kmAtual, hoje) {
+  const ultimaFeita = {};
+  feitas.forEach(function (f) {
+    const k = normalizaPlaca_(f.placa) + '|' + chaveServico_(f.servico);
+    const atual = ultimaFeita[k];
+    if (!atual || f.data > atual.data ||
+        (f.data.getTime() === atual.data.getTime() && (f.km || 0) > (atual.km || 0))) ultimaFeita[k] = f;
+  });
+  const diaMs = 24 * 60 * 60 * 1000;
+  const hojeDia = new Date(hoje.getFullYear(), hoje.getMonth(), hoje.getDate(), 12, 0, 0, 0);
+
+  const itens = [];
+  veiculos.forEach(function (v) {
+    const placa = normalizaPlaca_(v.placa);
+    const odo = kmAtual[placa] || null;
+    planoDaCategoria_(plano, v.categoria).forEach(function (p) {
+      const feita = ultimaFeita[placa + '|' + chaveServico_(p.servico)];
+      const item = {
+        placa: v.placa, descricao: v.descricao || '', categoria: v.categoria || '', centro: v.centro || '',
+        servico: p.servico, intervaloKm: p.km, intervaloMeses: p.meses,
+        kmAtual: odo ? odo.km : null,
+        ultimaData: feita ? feita.data : null, ultimoKm: feita ? feita.km : null,
+        proximoKm: null, proximaData: null, faltamKm: null, faltamDias: null,
+      };
+      if (!feita) {
+        item.situacao = SITUACAO_PREVENTIVA_.SEM_REGISTRO;
+        itens.push(item);
+        return;
+      }
+      let vencida = false, aVencer = false;
+      if (p.km && feita.km !== null && isFinite(feita.km)) {
+        item.proximoKm = feita.km + p.km;
+        if (item.kmAtual !== null) {
+          item.faltamKm = item.proximoKm - item.kmAtual;
+          if (item.faltamKm <= 0) vencida = true;
+          else if (item.faltamKm <= AVISO_PREVENTIVA_KM_) aVencer = true;
+        }
+      }
+      if (p.meses) {
+        item.proximaData = somarMeses_(feita.data, p.meses);
+        item.faltamDias = Math.round((item.proximaData.getTime() - hojeDia.getTime()) / diaMs);
+        if (item.faltamDias <= 0) vencida = true;
+        else if (item.faltamDias <= AVISO_PREVENTIVA_DIAS_) aVencer = true;
+      }
+      item.situacao = vencida ? SITUACAO_PREVENTIVA_.VENCIDA
+        : aVencer ? SITUACAO_PREVENTIVA_.A_VENCER : SITUACAO_PREVENTIVA_.EM_DIA;
+      itens.push(item);
+    });
+  });
+
+  const ordem = [SITUACAO_PREVENTIVA_.VENCIDA, SITUACAO_PREVENTIVA_.A_VENCER,
+    SITUACAO_PREVENTIVA_.SEM_REGISTRO, SITUACAO_PREVENTIVA_.EM_DIA];
+  const urgencia = function (i) {
+    const porKm = i.faltamKm === null ? Infinity : i.faltamKm / (AVISO_PREVENTIVA_KM_ / AVISO_PREVENTIVA_DIAS_);
+    const porDia = i.faltamDias === null ? Infinity : i.faltamDias;
+    return Math.min(porKm, porDia);
+  };
+  itens.sort(function (a, b) {
+    const s = ordem.indexOf(a.situacao) - ordem.indexOf(b.situacao);
+    if (s) return s;
+    const u = urgencia(a) - urgencia(b);
+    if (u) return u;
+    return String(a.placa).localeCompare(String(b.placa));
+  });
+  return itens;
+}
+
+function veiculosAtivosPreventiva_() {
+  return dadosVeiculosExecucao_()
+    .filter(function (v) {
+      return String(v[COL_VEIC.PLACA - 1] || '').trim() &&
+        String(v[COL_VEIC.ATIVO - 1] || '').trim().toUpperCase() !== 'NAO';
+    })
+    .map(function (v) {
+      return {
+        placa: String(v[COL_VEIC.PLACA - 1]).trim(),
+        descricao: textoSemErro_(v[COL_VEIC.DESCRICAO - 1]),
+        categoria: textoSemErro_(v[COL_VEIC.CATEGORIA - 1]),
+        centro: normalizarCentroCusto_(v[COL_VEIC.CENTRO - 1]),
+      };
+    });
+}
+
+/** Última leitura de odômetro de cada placa, numa passada só. */
+function kmAtualPorPlaca_() {
+  const saida = {};
+  lerOdometro_().forEach(function (o) {
+    if (!ehDataReal_(o[0])) return;
+    const km = Number(o[2]);
+    if (o[2] === '' || o[2] === null || !isFinite(km)) return;
+    const placa = normalizaPlaca_(o[1]);
+    const atual = saida[placa];
+    if (!atual || o[0] > atual.data || (o[0].getTime() === atual.data.getTime() && km > atual.km)) {
+      saida[placa] = { km: km, data: o[0] };
+    }
+  });
+  return saida;
+}
+
+function situacaoPreventivaAtual_() {
+  return calcularPreventiva_(veiculosAtivosPreventiva_(), lerPlanoManutencao_(),
+    lerManutencoesRealizadas_(), kmAtualPorPlaca_(), new Date());
+}
+
+/**
+ * Revisões vencidas ou a vencer de UM veículo, para o alerta do lançamento.
+ *
+ * Vai com o `proximoKm`: a tela refaz o "faltam X km" com o KM que a pessoa
+ * está digitando, que é mais novo que a última leitura gravada.
+ */
+function preventivaDoVeiculo_(placa) {
+  const alvo = normalizaPlaca_(placa);
+  const plano = lerPlanoManutencao_();
+  if (!plano.length) return [];
+  const veiculo = veiculosAtivosPreventiva_().filter(function (v) {
+    return normalizaPlaca_(v.placa) === alvo;
+  });
+  if (!veiculo.length) return [];
+  const feitas = lerManutencoesRealizadas_().filter(function (f) {
+    return normalizaPlaca_(f.placa) === alvo;
+  });
+  const km = {};
+  const ultima = ultimaLeituraOdometro_(alvo);
+  if (ultima && isFinite(Number(ultima.km))) km[alvo] = { km: Number(ultima.km), data: new Date() };
+  return calcularPreventiva_(veiculo, plano, feitas, km, new Date())
+    .filter(function (i) {
+      return i.situacao === SITUACAO_PREVENTIVA_.VENCIDA || i.situacao === SITUACAO_PREVENTIVA_.A_VENCER;
+    })
+    .map(function (i) {
+      return { servico: i.servico, situacao: i.situacao, proximoKm: i.proximoKm,
+        faltamKm: i.faltamKm, faltamDias: i.faltamDias,
+        proximaData: ehDataReal_(i.proximaData) ? formatarData_(i.proximaData) : '' };
+    });
+}
+
+function preventivaDoVeiculoSeguro_(placa) {
+  try {
+    return preventivaDoVeiculo_(placa);
+  } catch (e) {
+    return [];
+  }
+}
+
+/** Bloco do e-mail diário (montarAlertasDiarios_). */
+function alertasPreventiva_() {
+  const itens = situacaoPreventivaAtual_().filter(function (i) {
+    return i.situacao === SITUACAO_PREVENTIVA_.VENCIDA || i.situacao === SITUACAO_PREVENTIVA_.A_VENCER;
+  });
+  const linhas = itens.slice(0, 40).map(function (i) {
+    const partes = [];
+    if (i.faltamKm !== null) partes.push(i.faltamKm <= 0 ? 'passou ' + numBR_(-i.faltamKm, 0) + ' km' : 'faltam ' + numBR_(i.faltamKm, 0) + ' km');
+    if (i.faltamDias !== null) partes.push(i.faltamDias <= 0 ? 'venceu há ' + (-i.faltamDias) + ' dia(s)' : 'faltam ' + i.faltamDias + ' dia(s)');
+    return i.situacao + ' • ' + i.placa + ' • ' + i.servico + (partes.length ? ' • ' + partes.join(', ') : '');
+  });
+  if (itens.length > 40) linhas.push('… e mais ' + (itens.length - 40) + ' item(ns). Veja a tela Manutenção preventiva.');
+  return linhas;
+}
+
+// ------------------------------------------------------------------- web
+
+function webPreventiva(token) {
+  const sessao = exigirPerfilToken_(token, PERFIS_ACESSO);
+  const dataBR = function (d) { return ehDataReal_(d) ? formatarData_(d) : ''; };
+  const itens = situacaoPreventivaAtual_().map(function (i) {
+    return {
+      situacao: i.situacao, placa: i.placa, descricao: i.descricao, categoria: i.categoria, centro: i.centro,
+      servico: i.servico, intervaloKm: i.intervaloKm, intervaloMeses: i.intervaloMeses, kmAtual: i.kmAtual,
+      ultimaData: dataBR(i.ultimaData), ultimoKm: i.ultimoKm, proximoKm: i.proximoKm,
+      proximaData: dataBR(i.proximaData), faltamKm: i.faltamKm, faltamDias: i.faltamDias,
+    };
+  });
+  const contagem = {};
+  itens.forEach(function (i) { contagem[i.situacao] = (contagem[i.situacao] || 0) + 1; });
+  const planoBruto = ss_().getSheetByName(ABAS.PLANO_MANUTENCAO);
+  const plano = planoBruto && planoBruto.getLastRow() >= 2
+    ? planoBruto.getRange(2, 1, planoBruto.getLastRow() - 1, CAB_PLANO_MANUT_.length).getValues()
+      .filter(function (l) { return String(l[1] || '').trim(); })
+      .map(function (l) {
+        return { categoria: String(l[0] || CATEGORIA_TODAS_), servico: String(l[1]), km: l[2] === '' ? '' : Number(l[2]),
+          meses: l[3] === '' ? '' : Number(l[3]), ativo: String(l[4] || 'SIM').toUpperCase() !== 'NAO' };
+      })
+    : [];
+  const recentes = lerManutencoesRealizadas_()
+    .sort(function (a, b) { return b.data - a.data; }).slice(0, 30)
+    .map(function (r) {
+      return { id: r.id, data: dataBR(r.data), placa: r.placa, servico: r.servico, km: r.km, observacao: r.observacao, por: r.por };
+    });
+  return {
+    itens: itens,
+    contagem: contagem,
+    plano: plano,
+    planoSugerido: PLANO_PREVENTIVA_SUGERIDO_,
+    categorias: listaCategorias_(),
+    servicos: lerPlanoManutencao_().map(function (p) { return p.servico; })
+      .filter(function (s, i, a) { return a.indexOf(s) === i; }).sort(),
+    recentes: recentes,
+    podeRegistrar: ['OPERADOR', 'ADMIN'].indexOf(sessao.perfil) !== -1,
+    podeEditarPlano: sessao.perfil === 'ADMIN',
+    avisoKm: AVISO_PREVENTIVA_KM_,
+    avisoDias: AVISO_PREVENTIVA_DIAS_,
+  };
+}
+
+function webPreventivaRegistrar(token, dados) {
+  const sessao = autorizarContextoWeb_(token, ['OPERADOR', 'ADMIN']);
+  const d = dados || {};
+  const resolvido = resolverVeiculo_(d.placa, false);
+  if (!resolvido.ok) return { ok: false, mensagem: resolvido.mensagem || 'Veículo não encontrado.' };
+  const placa = String(resolvido.veiculo.placa).trim();
+  const data = parseDataIsoEstrita_(d.data);
+  if (!data) return { ok: false, mensagem: 'Informe a data em que o serviço foi feito.' };
+  if (data.getTime() > Date.now()) return { ok: false, mensagem: 'A data não pode ser futura.' };
+  const servicos = lerPlanoManutencao_().map(function (p) { return p.servico; });
+  const servico = servicos.filter(function (s) { return chaveServico_(s) === chaveServico_(d.servico); })[0];
+  if (!servico) return { ok: false, mensagem: 'Escolha um serviço do plano de manutenção.' };
+  let km = d.km === '' || d.km === null || d.km === undefined ? null : Number(d.km);
+  if (km !== null && (!isFinite(km) || km < 0 || km > 10000000)) return { ok: false, mensagem: 'KM inválido.' };
+  if (km === null) {
+    const ultima = kmAtualPorPlaca_()[normalizaPlaca_(placa)];
+    if (!ultima) return { ok: false, mensagem: 'Informe o KM: este veículo não tem leitura de odômetro.' };
+    km = ultima.km;
+  }
+  const observacao = String(d.observacao || '').trim().slice(0, 300);
+
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(15000)) return { ok: false, mensagem: 'Sistema ocupado. Tente novamente em instantes.' };
+  try {
+    garantirAbasPreventiva_();
+    const aba = aba_(ABAS.MANUTENCOES_REALIZADAS);
+    const id = 'MP-' + Utilities.formatDate(new Date(), timezone_(), 'yyyyMMdd') + '-' +
+      Utilities.getUuid().replace(/-/g, '').slice(0, 8).toUpperCase();
+    const linha = aba.getLastRow() + 1;
+    aba.getRange(linha, 1, 1, CAB_MANUT_FEITAS_.length)
+      .setValues([[data, placa, servico, km, observacao, sessao.email, new Date(), id]]);
+    aba.getRange(linha, 1).setNumberFormat('dd/mm/yyyy');
+    aba.getRange(linha, 4).setNumberFormat('#,##0');
+    registrarLog_('Manutenção preventiva', placa + ' • ' + servico + ' • ' + formatarData_(data) + ' • ' + km + ' km');
+    return { ok: true, mensagem: servico + ' registrado para ' + placa + ' em ' + formatarData_(data) + ' (' + numBR_(km, 0) + ' km).' };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function webPreventivaExcluirRegistro(token, id) {
+  autorizarContextoWeb_(token, ['OPERADOR', 'ADMIN']);
+  const alvo = String(id || '').trim();
+  if (!alvo) return { ok: false, mensagem: 'Registro não informado.' };
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(15000)) return { ok: false, mensagem: 'Sistema ocupado. Tente novamente em instantes.' };
+  try {
+    const registro = lerManutencoesRealizadas_().filter(function (r) { return r.id === alvo; })[0];
+    if (!registro) return { ok: false, mensagem: 'Registro não encontrado. Atualize a tela.' };
+    aba_(ABAS.MANUTENCOES_REALIZADAS).deleteRow(registro.linha);
+    registrarLog_('Excluir manutenção preventiva', alvo + ' • ' + registro.placa + ' • ' + registro.servico);
+    return { ok: true, mensagem: 'Registro excluído.' };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/** Substitui o plano inteiro (ADMIN). `linhas`: [{categoria, servico, km, meses, ativo}]. */
+function webPreventivaSalvarPlano(token, linhas) {
+  autorizarContextoWeb_(token, 'ADMIN');
+  if (!Array.isArray(linhas)) return { ok: false, mensagem: 'Plano inválido.' };
+  if (linhas.length > MAX_ITENS_PLANO_) return { ok: false, mensagem: 'Máximo de ' + MAX_ITENS_PLANO_ + ' itens no plano.' };
+  const categorias = [CATEGORIA_TODAS_].concat(listaCategorias_().map(function (c) { return String(c).toUpperCase(); }));
+  const erros = [];
+  const vistos = {};
+  const valores = [];
+  linhas.forEach(function (l, i) {
+    const n = i + 1;
+    const servico = String(l.servico || '').trim().slice(0, 80);
+    if (!servico) return;                                    // linha vazia: ignora
+    const categoria = String(l.categoria || CATEGORIA_TODAS_).trim();
+    if (categorias.indexOf(categoria.toUpperCase()) === -1) erros.push('Linha ' + n + ': categoria "' + categoria + '" não existe.');
+    const km = l.km === '' || l.km === null || l.km === undefined ? '' : Number(l.km);
+    const meses = l.meses === '' || l.meses === null || l.meses === undefined ? '' : Number(l.meses);
+    if (km !== '' && (!isFinite(km) || km <= 0 || km > 1000000)) erros.push('Linha ' + n + ': km inválido.');
+    if (meses !== '' && (!isFinite(meses) || meses <= 0 || meses > 120 || Math.floor(meses) !== meses)) erros.push('Linha ' + n + ': meses inválido.');
+    if (km === '' && meses === '') erros.push('Linha ' + n + ': informe km, meses ou os dois.');
+    const chave = categoria.toUpperCase() + '|' + chaveServico_(servico);
+    if (vistos[chave]) erros.push('Linha ' + n + ': "' + servico + '" repetido para ' + categoria + '.');
+    vistos[chave] = true;
+    valores.push([categoria, servico, km, meses, l.ativo === false ? 'NAO' : 'SIM']);
+  });
+  if (erros.length) return { ok: false, mensagem: erros.slice(0, 8).join('\n') };
+
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(15000)) return { ok: false, mensagem: 'Sistema ocupado. Tente novamente em instantes.' };
+  try {
+    garantirAbasPreventiva_();
+    const aba = aba_(ABAS.PLANO_MANUTENCAO);
+    if (aba.getLastRow() >= 2) aba.getRange(2, 1, aba.getLastRow() - 1, CAB_PLANO_MANUT_.length).clearContent();
+    if (valores.length) aba.getRange(2, 1, valores.length, CAB_PLANO_MANUT_.length).setValues(valores);
+    registrarLog_('Plano de manutenção', valores.length + ' item(ns) salvos');
+    return { ok: true, mensagem: 'Plano salvo com ' + valores.length + ' item(ns).' };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+// ==========================================================================
+// 21_SemKm.gs
+// ==========================================================================
+
+/**
+ * Veículos SEM KM (carreta).
+ *
+ * Carreta não tem motor nem odômetro: quem roda é o cavalo, e o KM do conjunto
+ * já é o dele (ver o relatório de conjuntos). Pedir leitura dela só produzia
+ * número inventado — e a
+ * pendência "abasteceu e não registrou KM" toda vez que a carreta frigorífica
+ * abastecia o aparelho de frio.
+ *
+ * A regra vem do parâmetro SEM_KM, uma lista de termos separados por vírgula.
+ * Um veículo é "sem KM" quando:
+ *   - a CATEGORIA contém um dos termos ("Carreta Normal", "Carreta Frigorifica"); ou
+ *   - a DESCRIÇÃO começa com um dos termos ("CARRETA BAU 3 EIXOS").
+ * Na descrição vale só o começo: "CAVALO P/ CARRETA" é cavalo, e tem KM.
+ */
+const SEM_KM_PADRAO_ = 'Carreta';
+
+function termosSemKm_() {
+  return String(paramOuPadrao_('SEM_KM', SEM_KM_PADRAO_) || '')
+    .split(',')
+    .map(function (t) { return chaveCategoria_(t); })
+    .filter(function (t) { return t; });
+}
+
+/** Núcleo puro: recebe os termos já normalizados. */
+function ehSemKm_(categoria, descricao, termos) {
+  const cat = chaveCategoria_(categoria);
+  const desc = chaveCategoria_(descricao);
+  return (termos || []).some(function (t) {
+    return (cat && cat.indexOf(t) !== -1) || (desc && desc.indexOf(t) === 0);
+  });
+}
+
+/** Mapa PLACA_NORMALIZADA -> true dos veículos sem KM, uma leitura por execução. */
+let SEM_KM_EXEC_ = null;
+function mapaSemKm_() {
+  const fonte = dadosVeiculosExecucao_();
+  if (SEM_KM_EXEC_ && SEM_KM_EXEC_.fonte === fonte) return SEM_KM_EXEC_.mapa;
+  const termos = termosSemKm_();
+  const mapa = {};
+  fonte.forEach(function (v) {
+    const placa = String(v[COL_VEIC.PLACA - 1] || '').trim();
+    if (!placa) return;
+    if (ehSemKm_(v[COL_VEIC.CATEGORIA - 1], v[COL_VEIC.DESCRICAO - 1], termos)) {
+      mapa[normalizaPlaca_(placa)] = true;
+    }
+  });
+  SEM_KM_EXEC_ = { fonte: fonte, mapa: mapa };
+  return mapa;
+}
+
+function veiculoSemKm_(placaOuPatrimonio) {
+  const r = resolverVeiculo_(placaOuPatrimonio, false);
+  if (!r.ok) return false;
+  return mapaSemKm_()[normalizaPlaca_(r.veiculo.placa)] === true;
+}
+
+// ==========================================================================
+// 22_ExtratoArla.gs
+// ==========================================================================
+
+/**
+ * Extrato do Arla 32 (V4.52).
+ *
+ * O Arla aparecia só como uma linha no resumo do Extrato do tanque, e o dia a
+ * dia de lá é do diesel. Aqui ele tem relatório próprio:
+ *   - cada abastecimento de Arla, interno (tanque) ou externo (posto);
+ *   - o consolidado por veículo, com o Arla como % do diesel do mesmo
+ *     período. É a conferência que importa: caminhão com SCR gasta de 3% a 5%
+ *     de Arla sobre o diesel. Muito acima disso é desvio ou lançamento errado;
+ *     zero com muito diesel é sistema desligado ou Arla lançado em outro veículo;
+ *   - o tanque de Arla (saldo inicial, cargas, baixas, aferições, saldo final),
+ *     quando há tanque.
+ *
+ * Sem datas, vale o período aberto.
+ */
+const ARLA_PCT_MINIMO_ = 2;
+const ARLA_PCT_MAXIMO_ = 8;
+
+function relatorioExtratoArla_(centro, categoria, placa, periodoEscolhido) {
+  const janela = intervaloDeDatas_(periodoEscolhido, periodoAtual_());
+  const veiculos = {};
+  dadosVeiculosExecucao_().forEach(function (v) {
+    const p = normalizaPlaca_(v[COL_VEIC.PLACA - 1]);
+    if (p) veiculos[p] = { descricao: String(v[COL_VEIC.DESCRICAO - 1] || '') };
+  });
+
+  const arla = [];
+  const dieselPorPlaca = {};
+  lerLancamentos_().forEach(function (l) {
+    if (!janela.contem(l[L_.DATA])) return;
+    if (centro && String(l[L_.CENTRO]) !== centro) return;
+    if (categoria && !categoriaCasa_(l[L_.CATEGORIA], categoria)) return;
+    const p = normalizaPlaca_(l[L_.PLACA]);
+    if (placa && p !== placa) return;
+    const produto = produtoDoTipo_(l[L_.TIPO]);
+    if (produto === PRODUTO_ARLA) arla.push(l);
+    else if (produto === PRODUTO_DIESEL) {
+      dieselPorPlaca[p] = (dieselPorPlaca[p] || 0) + (Number(l[L_.LITROS]) || 0);
+    }
+  });
+  arla.sort(function (a, b) { return b[L_.DATA] - a[L_.DATA]; });
+
+  const acumulado = {};
+  arla.forEach(function (l) {
+    const p = normalizaPlaca_(l[L_.PLACA]);
+    if (!acumulado[p]) {
+      acumulado[p] = { placa: String(l[L_.PLACA] || ''), descricao: (veiculos[p] || {}).descricao || '',
+        vezes: 0, litros: 0, valor: 0 };
+    }
+    acumulado[p].vezes++;
+    acumulado[p].litros += Number(l[L_.LITROS]) || 0;
+    acumulado[p].valor += Number(l[L_.VALOR]) || 0;
+  });
+  const porVeiculo = Object.keys(acumulado).map(function (p) {
+    const a = acumulado[p];
+    const diesel = dieselPorPlaca[p] || 0;
+    const pct = diesel > 0 ? (a.litros / diesel) * 100 : null;
+    return [a.placa, a.descricao, a.vezes, a.litros, diesel, pct === null ? '' : pct, a.valor,
+      avaliacaoArla_(pct)];
+  }).sort(function (a, b) { return b[3] - a[3]; });
+
+  const litrosArla = arla.reduce(function (t, l) { return t + (Number(l[L_.LITROS]) || 0); }, 0);
+  const valorArla = arla.reduce(function (t, l) { return t + (Number(l[L_.VALOR]) || 0); }, 0);
+  const dieselTotal = Object.keys(acumulado).reduce(function (t, p) { return t + (dieselPorPlaca[p] || 0); }, 0);
+
+  const blocos = [];
+  if (porVeiculo.length) {
+    blocos.push({
+      titulo: 'Arla por veículo',
+      subtitulo: 'Arla como % do diesel do mesmo veículo no período. O normal fica entre 3% e 5%; ' +
+        'abaixo de ' + ARLA_PCT_MINIMO_ + '% ou acima de ' + ARLA_PCT_MAXIMO_ + '% vale conferir.',
+      colunas: [col_('Placa'), col_('Veículo'), col_('Abastecimentos', 'numero'),
+        col_('Arla (L)', 'volume'), col_('Diesel (L)', 'volume'), col_('Arla / diesel', 'decimal'),
+        col_('Valor Arla', 'moeda'), col_('Conferir')],
+      linhas: porVeiculo,
+      totais: [null, null, arla.length, litrosArla, dieselTotal,
+        dieselTotal > 0 ? litrosArla / dieselTotal * 100 : '', valorArla, null],
+    });
+  }
+
+  const tanque = blocoTanqueArla_(janela);
+  if (tanque) blocos.push(tanque);
+
+  return {
+    titulo: 'Abastecimentos de Arla 32' + (janela.rotulo ? ' — ' + janela.rotulo : ''),
+    colunas: [col_('Data', 'data'), col_('Placa'), col_('Veículo'), col_('Origem'),
+      col_('NF / Documento'), col_('Litros', 'litros'), col_('Valor', 'moeda'),
+      col_('R$ / litro', 'moeda3'), col_('Centro de Custo'), col_('ID Lançamento')],
+    linhas: arla.map(function (l) {
+      const litros = Number(l[L_.LITROS]) || 0;
+      const valor = Number(l[L_.VALOR]) || 0;
+      return [formatarData_(l[L_.DATA]), l[L_.PLACA], (veiculos[normalizaPlaca_(l[L_.PLACA])] || {}).descricao || '',
+        tipoAbastecimentoDe_(l[L_.TIPO], l[L_.TIPO_ABASTECIMENTO]), l[L_.DOCUMENTO] || '',
+        litros, valor, litros > 0 ? valor / litros : 0, l[L_.CENTRO], l[L_.ID]];
+    }),
+    totais: [null, null, null, null, null, litrosArla, valorArla,
+      litrosArla > 0 ? valorArla / litrosArla : 0, null, null],
+    blocos: blocos,
+    mensagem: arla.length
+      ? arla.length + ' abastecimento(s) de Arla: ' + numBR_(litrosArla, 1) + ' L, R$ ' +
+        numBR_(valorArla, 2) + (dieselTotal > 0
+          ? ' — ' + numBR_(litrosArla / dieselTotal * 100, 1) + '% do diesel desses veículos.' : '.')
+      : 'Nenhum abastecimento de Arla no período.',
+  };
+}
+
+/** Texto da coluna "Conferir". Puro, para teste. */
+function avaliacaoArla_(pct) {
+  if (pct === null || pct === undefined) return 'sem diesel no período';
+  if (pct < ARLA_PCT_MINIMO_) return 'abaixo do normal';
+  if (pct > ARLA_PCT_MAXIMO_) return 'acima do normal';
+  return '';
+}
+
+/** Movimento do tanque de Arla; null quando não há tanque (nada entrou nem há saldo). */
+function blocoTanqueArla_(janela) {
+  const m = movimentosDoTanque_(PRODUTO_ARLA, janela);
+  const inicial = saldoAntesDe_(PRODUTO_ARLA, janela.inicio);
+  const final = estadoTanque_(PRODUTO_ARLA, janela.fim);
+  const vazio = !m.cargas.length && !m.baixas.length && !m.ajustes.length &&
+    !(Math.abs(inicial.litros) > 0.0001) && !(Math.abs(final.litros) > 0.0001);
+  if (vazio) return null;
+  const linhas = [];
+  m.cargas.forEach(function (c) { linhas.push({ data: c.data, tipo: 'Carga', ref: c.documento, litros: c.litros }); });
+  m.ajustes.forEach(function (a) { linhas.push({ data: a.data, tipo: 'Aferição', ref: a.observacao || a.documento, litros: a.litros }); });
+  m.baixas.forEach(function (b) { linhas.push({ data: b.data, tipo: 'Baixa (abastecimento)', ref: b.placa, litros: -b.litros }); });
+  linhas.sort(function (a, b) { return a.data - b.data; });
+  let saldo = inicial.litros;
+  const corpo = linhas.map(function (x) {
+    saldo += x.litros;
+    return [formatarData_(x.data), x.tipo, x.ref, x.litros, saldo];
+  }).reverse();
+  return {
+    titulo: 'Tanque de Arla — todo o estoque',
+    subtitulo: 'Saldo inicial ' + numBR_(inicial.litros, 1) + ' L • entrou ' + numBR_(m.litrosEntrada, 1) +
+      ' L • baixa ' + numBR_(m.litrosBaixa, 1) + ' L • aferições ' + numBR_(m.litrosAjuste, 1) +
+      ' L • saldo final ' + numBR_(final.litros, 1) + ' L. Não segue o filtro de veículo/loja.',
+    colunas: [col_('Data', 'data'), col_('Movimento'), col_('NF / placa / motivo'),
+      col_('Litros', 'volume'), col_('Saldo (L)', 'volume')],
+    linhas: corpo,
+    totais: null,
+  };
 }

@@ -513,7 +513,7 @@ const fonte = fs.readFileSync('Codigo.gs', 'utf8');
   ok('a coluna nova é lida com Math.min(getMaxColumns), como manda o projeto',
     /Math\.min\(TOTAL_COL_VEIC, sheet\.getMaxColumns\(\)\)/.test(fonte),
     'pedir a coluna 15 numa planilha que não rodou o Instalar LANÇA, e o cadastro para de abrir');
-  const tela = fs.readFileSync('App.html', 'utf8');
+  const tela = require('./app_efetivo')();
   ok('a tela tem o campo do cavalo e manda no cadastro',
     tela.indexOf('id="vCavalo"') !== -1 && /cavalo: el\('vCavalo'\)/.test(tela),
     'campo que a tela não manda é campo que não existe para o usuário');

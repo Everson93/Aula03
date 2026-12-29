@@ -156,7 +156,7 @@ ok('e o Emplacamento dele nasce zerado',
   String(ctx.__veiculos[1][ctx.COL_VEIC.EMPLACAMENTO - 1]));
 
 console.log('\n3. As duas pontas: a tela não mostra, o servidor não edita');
-const app = fs.readFileSync('App.html', 'utf8');
+const app = require('./app_efetivo')();
 const fonte = fs.readFileSync('Codigo.gs', 'utf8');
 ok('a tela não tem mais o campo', !/vEmplacamento/.test(app));
 ok('e não manda mais o valor', !/emplacamento: el\(/.test(app));

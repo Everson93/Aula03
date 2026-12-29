@@ -558,7 +558,7 @@ ok('recusa competência fechada',
   /webDepreciacaoAjustarDivergencias[\s\S]{0,600}exigirCompetenciaAberta_\(/.test(fonteD));
 ok('revalida as pendências depois',
   /webDepreciacaoAjustarDivergencias[\s\S]{0,3000}escreverConferencia_\(coletarProblemas_\(\)\)/.test(fonteD));
-const appD = fs.readFileSync('App.html', 'utf8');
+const appD = require('./app_efetivo')();
 // A versão anterior conferia a ORDEM das duas chamadas no arquivo, como
 // atalho para "lista antes de acertar". Virou falso alarme quando o botão foi
 // para o cabeçalho — e a ordem no arquivo nunca foi a propriedade que importa.
@@ -573,7 +573,7 @@ ok('e manda só as marcadas', /dvChk:checked/.test(appD));
 
 console.log('\n10h. Acertar tudo pelo cabeçalho');
 const fonteH = io_fonte();
-const appH = fs.readFileSync('App.html', 'utf8');
+const appH = require('./app_efetivo')();
 
 ok('a divergência vem junto com a tela, sem precisar clicar',
   /divergencias: alvo === status\.mes \? divergenciasDepreciacao_\(status\) : null/.test(fonteH),
@@ -747,7 +747,7 @@ ok('lista vazia não escreve', pfL.reg.escritas === 0 && rL.ajustados.length ===
 ctx.__trocarNormalizador(function (m) { return String(m); });
 
 console.log('\n10k. O botão não pode ficar preso');
-const appV = fs.readFileSync('App.html', 'utf8');
+const appV = require('./app_efetivo')();
 ok('o acerto em massa roda com vigia de tempo', /comVigia\(botao, .Acertando/.test(appV));
 ok('o acerto seletivo também', (appV.match(/comVigia\(botao, .Acertando/g) || []).length === 2,
   String((appV.match(/comVigia\(botao, .Acertando/g) || []).length));
@@ -798,8 +798,8 @@ const LISTAS = [
 // O que importa provar é que toda aba mensal está em EXATAMENTE UM dos dois. A
 // que ficar fora dos dois sobrevive ao zeramento em silêncio e envenena a base
 // nova — e isso aparece como número errado muito longe da causa.
-const ZERA_MOVIMENTO = (/limparLinhas\(ABAS\.LANCAMENTOS[\s\S]{0,1200}?limparLinhas\(ABAS\.EXCLUIDOS[^\n]*/.exec(fonteA) || [''])[0];
-const ZERA_TUDO = (/if \(tudo\)[\s\S]{0,900}?limparLinhas\(ABAS\.ORCAMENTO[^\n]*/.exec(fonteA) || [''])[0];
+const ZERA_MOVIMENTO = (/limparLinhas\(ABAS\.LANCAMENTOS[\s\S]{0,2500}?limparLinhas\(ABAS\.EXCLUIDOS[^\n]*/.exec(fonteA) || [''])[0];
+const ZERA_TUDO = (/if \(tudo\)[\s\S]{0,1600}?limparLinhas\(ABAS\.PLANO_MANUTENCAO[^\n]*/.exec(fonteA) || [''])[0];
 ok('o bloco de zeramento do movimento foi encontrado', !!ZERA_MOVIMENTO);
 ok('o bloco de zeramento completo foi encontrado', !!ZERA_TUDO);
 LISTAS.forEach(function (l) {
@@ -838,6 +838,10 @@ ABAS_MENSAIS.forEach(function (aba) {
 // movimento, política só no apagamento completo. Mudar um lado exige editar
 // esta prova de propósito, em vez de acontecer por descuido.
 [['DEPRECIACAO_MENSAL', 'movimento'], ['PALETES_MENSAL', 'movimento'],
+ // V5.0: manutenção REALIZADA é movimento (aconteceu num mês); o PLANO é
+ // política (de quantos em quantos km se troca o óleo). Apagar o plano junto
+ // com o movimento obrigaria a redigitá-lo a cada limpeza.
+ ['MANUTENCOES_REALIZADAS', 'movimento'], ['PLANO_MANUTENCAO', 'política'],
  ['RATEIO_MENSAL', 'política'], ['ORCAMENTO', 'política'],
 ].forEach(function (par) {
   const re = new RegExp('ABAS\\.' + par[0] + '\\b');
@@ -849,7 +853,7 @@ ABAS_MENSAIS.forEach(function (aba) {
 });
 
 console.log('\n12. A tela chama o que o servidor oferece');
-const app = fs.readFileSync('App.html', 'utf8');
+const app = require('./app_efetivo')();
 ['webDepreciacao', 'webDepreciacaoAnalisar', 'webDepreciacaoImportar',
  'webDepreciacaoSalvarBem', 'webDepreciacaoExcluirBem'].forEach(function (f) {
   ok(f + ' existe no servidor e é chamada na tela',

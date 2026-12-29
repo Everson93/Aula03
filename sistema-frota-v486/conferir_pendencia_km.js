@@ -420,18 +420,21 @@ console.log('\n5. Depreciação com data do fim do período não é "período fu
   }
   const antes = abas['Lançamentos'].dados.length;
 
-  // Último dia do período aberto (26/10 a 25/11): a data que o gerador usa.
-  depreciar(25, 11);
+  // V5.0: o período passou a ser o MÊS CIVIL (01/11 a 30/11). Antes era
+  // 26/10–25/11, e a fixture guardava aquele calendário: com o corte fixo, o
+  // dia 26/11 virou data DE DENTRO do período e a prova deixou de medir o que
+  // dizia medir. Agora o último dia é 30/11 e o "depois" é 01/12.
+  depreciar(30, 11);
   montarResumoFake([{ placa: 'AAA 0001', litros: 0, km: 0 }]);
   let p = problemasDe('AAA 0001');
-  ok('datada no último dia do período: não é período futuro',
+  ok('datada no último dia do período (30/11): não é período futuro',
     p.every(function (x) { return !/futuro/i.test(x); }), JSON.stringify(p));
 
   // E a checagem está VIVA: um dia depois do período continua sendo acusado.
   // Sem esta segunda metade, apagar a regra inteira faria a prova de cima passar.
-  depreciar(26, 11);
+  depreciar(1, 12);
   p = problemasDe('AAA 0001');
-  ok('e um dia DEPOIS do período continua sendo acusado',
+  ok('e um dia DEPOIS do período (01/12) continua sendo acusado',
     p.some(function (x) { return /futuro/i.test(x); }), JSON.stringify(p));
 
   abas['Lançamentos'].dados.length = antes;

@@ -576,7 +576,11 @@ function abaFechada(nome, linhas, opcoes) {
     corrente.origem);
   ok('e sem mesRef também', ctx.lerResumoDaCompetencia_('').origem === 'corrente');
 
-  const anterior = ctx.lerResumoDaCompetencia_('2026-09');
+  // Exceção que escapa vira FALHA, não derruba a suíte: arquivo que cai produz
+  // zero linhas de FALHA e passa por aprovação para quem conta linhas.
+  let anterior = {};
+  try { anterior = ctx.lerResumoDaCompetencia_('2026-09'); }
+  catch (e) { anterior = { origem: 'EXPLODIU: ' + e.message, linhas: [] }; }
   ok('a anterior vem da fotografia', anterior.origem === 'fechado', anterior.origem);
   ok('e traz as linhas dela', anterior.linhas.length === 1 &&
     anterior.linhas[0][ctx.R_.PLACA] === 'AAA 0001', JSON.stringify(anterior.linhas.length));

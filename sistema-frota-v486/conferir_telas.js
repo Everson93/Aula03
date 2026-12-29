@@ -18,7 +18,7 @@
 const fs = require('fs');
 
 const gs = fs.readFileSync('Codigo.gs', 'utf8');
-const app = fs.readFileSync('App.html', 'utf8');
+const app = require('./app_efetivo')();
 
 let falhas = 0, provas = 0;
 function ok(t, c, d) {
