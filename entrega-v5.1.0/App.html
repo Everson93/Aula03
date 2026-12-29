@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <base target="_top">
+  <?!= include('App_css') ?>
+</head>
+<body>
+
+  <div id="loginTela" class="login-tela">
+    <div class="login-caixa">
+      <div class="login-marca"><div class="login-logo">🚚</div><div><h2>Sistema de Gestão Logística</h2><p>Grupo Giassi • acesso controlado</p></div></div>
+      <label for="loginEmail">E-mail</label>
+      <input type="email" id="loginEmail" autocomplete="username" placeholder="seu.email@empresa.com.br">
+      <label for="loginSenha">Senha</label>
+      <input type="password" id="loginSenha" autocomplete="current-password" placeholder="Sua senha">
+      <button class="acao" id="btnLogin" onclick="entrar()">Entrar</button>
+      <div id="loginMsg" style="margin-top:12px"></div>
+    </div>
+  </div>
+
+  <div id="trocaSenhaTela" class="login-tela" style="display:none">
+    <div class="login-caixa">
+      <div class="login-marca"><div class="login-logo">🔑</div><div><h2>Defina sua senha</h2><p>Seu acesso está usando uma senha temporária.</p></div></div>
+      <div class="aviso">Por segurança, crie uma senha definitiva antes de acessar o sistema.</div>
+      <label for="trocaAtual">Senha temporária / atual</label>
+      <input type="password" id="trocaAtual" autocomplete="current-password" placeholder="Digite a senha usada no login">
+      <label for="trocaNova">Nova senha</label>
+      <input type="password" id="trocaNova" autocomplete="new-password" placeholder="Mínimo de 10 caracteres">
+      <label for="trocaConfirmar">Confirmar nova senha</label>
+      <input type="password" id="trocaConfirmar" autocomplete="new-password" placeholder="Repita a nova senha">
+      <button class="acao" id="btnTrocarSenha" onclick="confirmarTrocaObrigatoria()">Salvar nova senha</button>
+      <button class="acao secundaria" style="width:100%;margin-top:8px" onclick="sair()">Sair</button>
+      <div id="trocaSenhaMsg" style="margin-top:12px"></div>
+    </div>
+  </div>
+
+  <header id="cabecalhoApp" style="display:none">
+    <button id="btnMenu" onclick="alternarMenu()" title="Menu">☰</button>
+    <div class="marca">
+      <div class="logo">🚚</div>
+      <div style="min-width:0">
+        <h1 id="titulo">Controle de Frota</h1>
+        <div class="meta" id="meta">carregando…</div>
+      </div>
+    </div>
+    <div class="espaco"></div>
+    <div class="busca-caixa">
+      <span class="lupa">🔎</span>
+      <input type="text" id="buscaMenu" placeholder="Buscar tela…  ( / )" autocomplete="off">
+    </div>
+    <div class="usuario-topo" id="usuarioTopo"></div>
+    <button class="cta" id="btnLancarTopo" onclick="abrir('lancar')">➕<span class="rotulo"> Lançar</span></button>
+  </header>
+
+  <div class="app" id="corpoApp" style="display:none">
+    <nav id="nav"></nav>
+    <main id="tela"><div class="carregando">carregando o sistema…</div></main>
+  </div>
+  <div id="veu" onclick="alternarMenu()"></div>
+
+  <div id="status"></div>
+
+<script>
+  var CONFIG = null;      // período, placas, tipos
+  var OPCOES = null;      // centros e categorias
+  var TELA = '<?= paginaInicial ?>';
+  var TOKEN = '';
+  var SESSAO = null;
+  var INICIO_CLIENTE = null;
+  var PENDENCIAS_CLIENTE = null;
+  var FILTRO_PEND_VEICULO = 'TODOS';
+  var FILTRO_PEND_TIPO = 'TODOS';
+  // Começa escondendo as resolvidas: elas saem da contagem mas não saíam da
+  // lista, e a tela parecia nunca esvaziar.
+  var FILTRO_PEND_SITUACAO = 'ABERTAS';
+
+<?!= include('App_js_util') ?>
+<?!= include('App_js_bomba') ?>
+<?!= include('App_js_navegacao') ?>
+<?!= include('App_js_telas') ?>
+<?!= include('App_js_lancamento') ?>
+<?!= include('App_js_centros') ?>
+<?!= include('App_js_orcamento') ?>
+<?!= include('App_js_paletes') ?>
+<?!= include('App_js_config') ?>
+<?!= include('App_js_pedagio') ?>
+<?!= include('app_js_preventiva') ?>
+<?!= include('App_js_cte') ?>
+</script>
+</body>
+</html>

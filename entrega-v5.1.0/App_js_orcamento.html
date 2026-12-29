@@ -1,0 +1,440 @@
+  // ------------------------------------------------------- orçamento (V4.9)
+  // O realizado aqui e o TOTAL do centro DEPOIS do rateio — o mesmo numero da tela
+  // de rateio, vindo da mesma funcao do servidor (apurarRateio_), para as duas nao
+  // divergirem. Comparar o previsto com o custo DIRETO deixaria de fora justamente
+  // a parcela do deposito que a loja recebe.
+  var ORCAMENTO_DADOS = null;
+
+  function telaOrcamento() {
+    carregando('apurando o orçamento…');
+    google.script.run.withSuccessHandler(desenharOrcamento)
+      .withFailureHandler(falha).webOrcamento(TOKEN, '');
+  }
+
+  function recarregarOrcamento() {
+    carregando('apurando o orçamento…');
+    google.script.run.withSuccessHandler(desenharOrcamento)
+      .withFailureHandler(falha).webOrcamento(TOKEN, el('orcMes') ? el('orcMes').value : '');
+  }
+
+  function desenharOrcamento(dados) {
+    ORCAMENTO_DADOS = dados;
+    var admin = SESSAO && SESSAO.perfil === 'ADMIN';
+    var editavel = admin && dados.editavel;
+
+    // Destaque antes da tabela: quem abre esta tela quer saber de quem estourou,
+    // nao percorrer trinta linhas procurando.
+    var estourou = dados.linhas.filter(function (l) { return l[6] === 'ESTOUROU'; });
+    var vaiEstourar = dados.linhas.filter(function (l) { return l[6] === 'VAI ESTOURAR'; });
+    var destaque = '';
+    if (estourou.length) {
+      destaque += '<div class="erro-caixa"><b>' + estourou.length + ' centro(s) estourou o ' +
+        'orçamento:</b> ' + esc(estourou.map(function (l) {
+          return l[0] + ' (+' + brl(l[3]) + ')';
+        }).join(' • ')) + '</div>';
+    }
+    if (vaiEstourar.length) {
+      destaque += '<div class="aviso"><b>' + vaiEstourar.length + ' centro(s) no caminho de ' +
+        'estourar até o fim do período:</b> ' + esc(vaiEstourar.map(function (l) {
+          return l[0] + ' (projeção ' + brl(l[5]) + ' contra ' + brl(l[1]) + ')';
+        }).join(' • ')) + '</div>';
+    }
+
+    var edicao = '';
+    if (editavel) {
+      var campos = dados.itens.map(function (item, i) {
+        return '<tr><td>' + esc(item.centro) + '</td><td class="num">' +
+          '<input type="number" id="ov' + i + '" step="0.01" min="0" inputmode="decimal" ' +
+          'style="width:140px;text-align:right" value="' + Number(item.valor).toFixed(2) +
+          '"></td></tr>';
+      }).join('');
+      edicao =
+        '<div class="cartao" style="margin-top:18px">' +
+          '<b>Definir o previsto de ' + esc(dados.competencia) + '</b>' +
+          '<div class="rolagem" style="margin-top:12px"><table><thead><tr>' +
+            '<th>Centro de custo</th><th class="num">Previsto R$</th>' +
+          '</tr></thead><tbody>' + campos + '</tbody></table></div>' +
+          '<button class="acao" id="btnOrcamento" style="width:100%;margin-top:14px" ' +
+            'onclick="salvarOrcamento()">Salvar orçamento de ' + esc(dados.competencia) + '</button>' +
+          '<div id="msgOrcamento" style="margin-top:10px"></div>' +
+        '</div>';
+    }
+
+    el('tela').innerHTML =
+      '<h2 class="titulo">Orçamento por centro de custo</h2>' +
+      '<p class="sub">Previsto × realizado. O realizado é o <b>total do centro depois do ' +
+        'rateio</b> — o mesmo número da tela de rateio.</p>' +
+      '<div class="barra"><div>' +
+        seletorCompetencia('orcMes', dados.competencias, dados.competencia, 'recarregarOrcamento()') +
+      '</div></div>' + destaque +
+      tabela(dados, 'Nada a comparar ainda nesta competência.') + edicao;
+  }
+
+  function salvarOrcamento() {
+    var botao = el('btnOrcamento');
+    var rotulo = 'Salvar orçamento de ' + ORCAMENTO_DADOS.competencia;
+    botao.disabled = true;
+    botao.textContent = 'Salvando…';
+    var itens = ORCAMENTO_DADOS.itens.map(function (item, i) {
+      return { centro: item.centro, valor: el('ov' + i).value };
+    });
+    google.script.run
+      .withSuccessHandler(function (r) {
+        botao.disabled = false;
+        botao.textContent = rotulo;
+        el('msgOrcamento').innerHTML = '<div class="' + (r.ok ? 'ok-caixa' : 'erro-caixa') + '">' +
+          esc(r.mensagem) + '</div>';
+        if (r.ok) recarregarOrcamento();
+      })
+      .withFailureHandler(function (e) {
+        botao.disabled = false;
+        botao.textContent = rotulo;
+        el('msgOrcamento').innerHTML = '<div class="erro-caixa">' + esc(e.message) + '</div>';
+      })
+      .webSalvarOrcamento(TOKEN, { competencia: ORCAMENTO_DADOS.competencia, itens: itens });
+  }
+
+  function classeStatusPendencia(status) {
+    status = String(status || '').toUpperCase();
+    if (status === 'PENDENTE') return 'erro-caixa';
+    if (status === 'EM ANÁLISE') return 'aviso';
+    // Informativo não é problema nem conquista: é nota de rodapé.
+    if (status === 'INFORMATIVO') return 'sub';
+    return 'ok-caixa';
+  }
+
+  /**
+   * Opcoes do filtro COM A CONTAGEM de cada valor.
+   *
+   * Sem o numero, "110 pendencias" nao diz nada sobre o que fazer: pode ser um
+   * problema em 110 veiculos ou 110 vezes o mesmo problema — e a acao e bem
+   * diferente nos dois casos.
+   */
+  function opcoesFiltroPendencias(lista, atual, rotuloTodos) {
+    var contagem = {};
+    (lista || []).forEach(function (v) {
+      v = String(v || '').trim();
+      if (v) contagem[v] = (contagem[v] || 0) + 1;
+    });
+    var valores = Object.keys(contagem).sort(function (a, b) {
+      // Mais frequente primeiro: e por onde se tira mais pendencia de uma vez.
+      if (contagem[b] !== contagem[a]) return contagem[b] - contagem[a];
+      return a.localeCompare(b, 'pt-BR');
+    });
+    var total = (lista || []).length;
+    return '<option value="TODOS"' + (atual === 'TODOS' ? ' selected' : '') + '>' +
+        esc(rotuloTodos) + ' (' + total + ')</option>' +
+      valores.map(function (v) {
+        return '<option value="' + esc(v) + '"' + (v === atual ? ' selected' : '') + '>' +
+          esc(v) + ' (' + contagem[v] + ')</option>';
+      }).join('');
+  }
+
+
+  function aplicarFiltrosPendencias() {
+    if (!PENDENCIAS_CLIENTE) return;
+    FILTRO_PEND_VEICULO = el('filtroPendVeiculo') ? el('filtroPendVeiculo').value : FILTRO_PEND_VEICULO;
+    FILTRO_PEND_TIPO = el('filtroPendTipo') ? el('filtroPendTipo').value : FILTRO_PEND_TIPO;
+    FILTRO_PEND_SITUACAO = el('filtroPendSituacao') ? el('filtroPendSituacao').value : FILTRO_PEND_SITUACAO;
+    renderPendencias(PENDENCIAS_CLIENTE);
+  }
+
+  function limparFiltrosPendencias() {
+    FILTRO_PEND_SITUACAO = 'ABERTAS';
+    FILTRO_PEND_VEICULO = 'TODOS';
+    FILTRO_PEND_TIPO = 'TODOS';
+    if (PENDENCIAS_CLIENTE) renderPendencias(PENDENCIAS_CLIENTE);
+  }
+
+  /**
+   * Campo que resolve a pendencia de verdade.
+   *
+   * Antes dava para marcar RESOLVIDO escrevendo qualquer coisa na observacao,
+   * e o lancamento continuava sem o dado. O ajuste vem PRIMEIRO no cartao, e o
+   * Status/Observacao fica abaixo, para o caminho obvio ser o que corrige.
+   */
+  function blocoCorrecao(p) {
+    var c = p.correcao;
+    if (!c) return '';
+    var admin = SESSAO && SESSAO.perfil === 'ADMIN';
+    if (c.somenteAdmin && !admin) {
+      return '<div class="sub2" style="margin:0 0 10px">Esta correção mexe no cadastro do ' +
+        'veículo — só ADMIN.</div>';
+    }
+    // Uma pendência pode ter mais de um campo (preço fora da curva: valor OU
+    // quantidade). Preenche-se só o que está errado.
+    var campos = (c.campos || []).map(function (campo, i) {
+      var id = 'pfix_' + p.linha + '_' + i;
+      var entrada;
+      if (campo.tipo === 'lista') {
+        var opcoes = (PENDENCIAS_CLIENTE && PENDENCIAS_CLIENTE.listas &&
+          PENDENCIAS_CLIENTE.listas[campo.lista]) || [];
+        entrada = '<select id="' + id + '"><option value="">— escolha —</option>' +
+          opcoes.map(function (o) {
+            return '<option value="' + esc(o) + '">' + esc(o) + '</option>';
+          }).join('') + '</select>';
+      } else if (campo.tipo === 'numero') {
+        entrada = '<input type="number" step="0.01" inputmode="decimal" id="' + id + '">' +
+          (campo.botijao ? blocoBotijao(id) : '');
+      } else if (campo.tipo === 'data') {
+        entrada = '<input type="date" id="' + id + '">';
+      } else {
+        entrada = '<input type="text" id="' + id + '" maxlength="300" placeholder="' +
+          esc(campo.ajuda || '') + '">';
+      }
+      if (campo.botijao) {
+        // Na correção o bloco já nasce visível: a pendência é justamente de
+        // quantidade em kg, não há outro tipo para alternar.
+        entrada = entrada.replace('id="blocoBotijao' + id + '" style="display:none;',
+          'id="blocoBotijao' + id + '" style="');
+      }
+      return '<div style="flex:1;min-width:180px">' +
+        '<label for="' + id + '">' + esc(campo.rotulo) + '</label>' + entrada +
+        (campo.ajuda ? '<div class="sub2" style="margin-top:4px">' + esc(campo.ajuda) +
+          '</div>' : '') + '</div>';
+    }).join('');
+
+    var varios = (c.campos || []).length > 1;
+    return '<div class="cartao" style="background:#FFF7F0;margin:0 0 12px">' +
+      (varios ? '<div class="sub2" style="margin-bottom:8px">Preencha <b>só o campo ' +
+        'que está errado</b> — o outro fica como está.</div>' : '') +
+      '<div class="linha">' + campos +
+        '<div style="flex:0 0 auto;align-self:flex-start;margin-top:22px">' +
+          '<button class="acao" id="pfixb_' + p.linha + '" onclick="corrigirPendencia(' +
+          p.linha + ')">Corrigir</button></div></div>' +
+      '<div class="sub2" style="margin-top:6px">' +
+        esc(c.aba + (c.linha ? ', linha ' + c.linha : ', pelo cadastro do veículo')) +
+      '</div>' +
+      (c.id ? '<div class="sub2" style="margin-top:2px">ID do lançamento: <b>' +
+        esc(c.id) + '</b> — é por ele que você acha a despesa em ' +
+        '“Corrigir / excluir lançamento”.</div>' : '') +
+      '<div id="pfixm_' + p.linha + '"></div></div>';
+  }
+
+  /**
+   * Caminho certo para a pendencia que NAO se resolve por um campo.
+   *
+   * Antes a tela nao dizia nada e sobrava Status/Observacao — que e o mesmo que
+   * nada. Agora mostra ou o botao da rotina, ou o atalho para a tela onde aquilo
+   * se resolve, ou a explicacao de por que nao ha o que corrigir.
+   */
+  function blocoAcao(p) {
+    var a = p.acao;
+    if (!a || p.correcao) return '';
+    var admin = SESSAO && SESSAO.perfil === 'ADMIN';
+    var botao = '';
+    if (a.tipo === 'rotina') {
+      botao = admin
+        ? '<button class="acao" id="pacb_' + p.linha + '" onclick="rodarAcaoPendencia(' +
+          p.linha + ')">' + esc(a.rotulo) + '</button>'
+        : '<span class="sub2">Esta rotina é de ADMIN.</span>';
+    } else if (a.tipo === 'atalho') {
+      botao = '<button class="acao secundaria" onclick="abrir(' + jsArg(a.tela) +
+        ')">' + esc(a.rotulo) + '</button>';
+    }
+    return '<div class="cartao" style="background:#F4F8FF;margin:0 0 12px">' +
+      '<div class="sub" style="margin:0 0 ' + (botao ? '10px' : '0') + '">' +
+        esc(a.explicacao) + '</div>' + botao +
+      '<div id="pacm_' + p.linha + '"></div></div>';
+  }
+
+  function rodarAcaoPendencia(linha) {
+    var botao = el('pacb_' + linha);
+    var rotulo = botao.textContent;
+    botao.disabled = true;
+    botao.textContent = 'Executando…';
+    google.script.run
+      .withSuccessHandler(function (r) {
+        if (!r.ok) {
+          botao.disabled = false;
+          botao.textContent = rotulo;
+          el('pacm_' + linha).innerHTML = '<div class="erro-caixa" style="margin-top:8px">' +
+            esc(r.mensagem) + '</div>';
+          return;
+        }
+        status(r.mensagem);
+        atualizarSelo(r.pendentes || 0);
+        telaPendencias();
+      })
+      .withFailureHandler(function (e) {
+        botao.disabled = false;
+        botao.textContent = rotulo;
+        el('pacm_' + linha).innerHTML = '<div class="erro-caixa" style="margin-top:8px">' +
+          esc(e.message) + '</div>';
+      })
+      .webAcaoPendencia(TOKEN, linha);
+  }
+
+  function corrigirPendencia(linha) {
+    var botao = el('pfixb_' + linha);
+    var item = (PENDENCIAS_CLIENTE && PENDENCIAS_CLIENTE.linhas || [])
+      .filter(function (x) { return x.linha === linha; })[0];
+    if (!item || !item.correcao) return;
+    var valores = {};
+    (item.correcao.campos || []).forEach(function (campo, i) {
+      var el_ = el('pfix_' + linha + '_' + i);
+      if (el_) valores[campo.chave] = el_.value;
+    });
+    botao.disabled = true;
+    botao.textContent = 'Gravando…';
+    google.script.run
+      .withSuccessHandler(function (r) {
+        if (!r.ok) {
+          botao.disabled = false;
+          botao.textContent = 'Corrigir';
+          el('pfixm_' + linha).innerHTML = '<div class="erro-caixa" style="margin-top:8px">' +
+            esc(r.mensagem) + '</div>';
+          return;
+        }
+        // Gravou mas não conseguiu refazer a lista: isso TEM de aparecer como
+        // erro, senão o operador vê verde, continua vendo o item, e corrige de
+        // novo achando que não pegou.
+        if (r.revalidou === false) {
+          botao.disabled = false;
+          botao.textContent = 'Corrigir';
+          el('pfixm_' + linha).innerHTML = '<div class="erro-caixa" style="margin-top:8px">' +
+            esc(r.mensagem) + '</div>';
+          return;
+        }
+        // Gravou, revalidou, e o problema CONTINUA: fica na tela em amarelo, do
+        // lado do campo, em vez de virar um toast verde que some em 7 segundos.
+        if (r.resolvida === false) {
+          botao.disabled = false;
+          botao.textContent = 'Corrigir';
+          el('pfixm_' + linha).innerHTML = '<div class="aviso" style="margin-top:8px">' +
+            esc(r.mensagem) + '</div>';
+          atualizarSelo(r.pendentes || 0);
+          return;
+        }
+        // A lista inteira e refeita: corrigir um campo pode resolver mais de uma
+        // pendencia da mesma linha, e os numeros de linha mudam na revalidacao.
+        status(r.mensagem);
+        atualizarSelo(r.pendentes || 0);
+        telaPendencias();
+      })
+      .withFailureHandler(function (e) {
+        botao.disabled = false;
+        botao.textContent = 'Corrigir';
+        el('pfixm_' + linha).innerHTML = '<div class="erro-caixa" style="margin-top:8px">' +
+          esc(e.message) + '</div>';
+      })
+      .webCorrigirPendencia(TOKEN, linha, valores);
+  }
+
+  function renderPendencias(d) {
+    PENDENCIAS_CLIENTE = d || { total:0, pendentes:0, analise:0, linhas:[] };
+    atualizarSelo(PENDENCIAS_CLIENTE.total || 0);
+    var podeRevalidar = SESSAO && SESSAO.perfil === 'ADMIN';
+    var todos = PENDENCIAS_CLIENTE.linhas || [];
+    var placas = todos.map(function(p){ return p.placa || ''; });
+    var tipos = todos.map(function(p){ return p.problema || ''; });
+
+    // Se o filtro selecionado deixou de existir após uma revalidação, volta para TODOS.
+    if (FILTRO_PEND_VEICULO !== 'TODOS' && placas.indexOf(FILTRO_PEND_VEICULO) === -1) FILTRO_PEND_VEICULO = 'TODOS';
+    if (FILTRO_PEND_TIPO !== 'TODOS' && tipos.indexOf(FILTRO_PEND_TIPO) === -1) FILTRO_PEND_TIPO = 'TODOS';
+
+    // Sem este filtro, item RESOLVIDO ficava na tela para sempre: ele sai da
+    // CONTAGEM, não da lista. É provavelmente o que faz parecer que "mesmo
+    // corrigindo, elas permanecem ali".
+    var resolvidos = todos.filter(function(p){ return p.status === 'RESOLVIDO'; }).length;
+    var informativos = todos.filter(function(p){ return p.status === 'INFORMATIVO'; }).length;
+    var filtradas = todos.filter(function(p){
+      if (FILTRO_PEND_VEICULO !== 'TODOS' && String(p.placa || '') !== FILTRO_PEND_VEICULO) return false;
+      if (FILTRO_PEND_TIPO !== 'TODOS' && String(p.problema || '') !== FILTRO_PEND_TIPO) return false;
+      // "Em aberto" é o que precisa de alguém: resolvido não precisa, e
+      // informativo não é problema — o próprio texto dele começa com "não é
+      // defeito". Deixá-lo na fila de trabalho é o que fazia a lista parecer
+      // cheia de coisas que ninguém tem o que fazer.
+      if (FILTRO_PEND_SITUACAO === 'ABERTAS' &&
+          (p.status === 'RESOLVIDO' || p.status === 'INFORMATIVO')) return false;
+      if (FILTRO_PEND_SITUACAO !== 'ABERTAS' && FILTRO_PEND_SITUACAO !== 'TODOS'
+          && p.status !== FILTRO_PEND_SITUACAO) return false;
+      return true;
+    });
+
+    var linhas = filtradas.map(function (p) {
+      return '<div class="cartao" style="margin-bottom:10px">'+
+        '<div style="display:flex;justify-content:space-between;gap:12px;align-items:flex-start;flex-wrap:wrap">'+
+          '<div><b>'+esc(p.problema)+'</b><div class="sub2" style="margin-top:4px">'+esc(p.origem)+' • '+esc(p.placa||'sem veículo')+'</div></div>'+
+          '<span class="chip">'+esc(p.status)+'</span></div>'+
+        '<div class="sub" style="margin:10px 0">'+esc(p.detalhe||'Sem detalhe adicional')+'</div>'+
+        blocoCorrecao(p)+blocoAcao(p)+
+        '<div class="linha"><div><label>Status</label><select id="pst_'+p.linha+'">'+
+          // Pendência com conserto por campo NÃO oferece RESOLVIDO: o sistema
+          // reverteria na próxima verificação, porque o problema continua na
+          // base. Oferecer o que vai ser desfeito é o que criava o laço de
+          // "eu resolvo e ela permanece ali".
+          (p.status === 'INFORMATIVO' ? ['INFORMATIVO','EM ANÁLISE','RESOLVIDO']
+            : p.correcao ? ['PENDENTE','EM ANÁLISE'] : ['PENDENTE','EM ANÁLISE','RESOLVIDO'])
+            .map(function(st){ return '<option'+(st===p.status?' selected':'')+'>'+st+'</option>'; }).join('')+
+        '</select></div><div style="flex:2"><label>Observação</label><input id="pobs_'+p.linha+'" value="'+esc(p.observacao||'')+'" placeholder="ação tomada / responsável"></div></div>'+
+        (p.correcao ? '<div class="sub2" style="margin-top:6px">Para esta pendência, ' +
+          'resolver é <b>corrigir</b> no campo acima. Marcar como resolvida não mudaria ' +
+          'o dado, e ela voltaria na próxima verificação.</div>' : '')+
+        '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:10px">'+
+          '<span class="sub2">Validado em '+esc(p.validadoEm||'—')+'</span>'+
+          '<button class="acao secundaria" onclick="salvarPendencia('+p.linha+')">Salvar</button></div></div>';
+    }).join('');
+
+    var filtrosAtivos = FILTRO_PEND_VEICULO !== 'TODOS' || FILTRO_PEND_TIPO !== 'TODOS' ||
+      FILTRO_PEND_SITUACAO !== 'ABERTAS';
+    el('tela').innerHTML =
+      '<div class="dash-head"><div><div class="dash-eyebrow">Controle operacional</div><h2>Pendências de Conferência</h2><p>Filtre por veículo ou pelo tipo de inconsistência para revisar a fila com mais rapidez.</p></div>'+
+      '<div class="dash-acoes">'+(podeRevalidar?'<button class="dash-refresh" onclick="revalidarPendencias()">↻ Revalidar</button>':'')+'</div></div>'+
+      '<div class="dash-mini">'+
+        '<div class="item"><div class="r">Em aberto</div><div class="v">'+num(PENDENCIAS_CLIENTE.total||0)+'</div></div>'+
+        '<div class="item"><div class="r">Pendentes</div><div class="v">'+num(PENDENCIAS_CLIENTE.pendentes||0)+'</div></div>'+
+        '<div class="item"><div class="r">Em análise</div><div class="v">'+num(PENDENCIAS_CLIENTE.analise||0)+'</div></div>'+
+        '<div class="item"><div class="r">Informativos</div><div class="v">'+num(PENDENCIAS_CLIENTE.informativos||0)+'</div>'+
+          '<div class="nota">não bloqueiam o fechamento</div></div>'+
+        '<div class="item"><div class="r">Exibindo</div><div class="v">'+num(filtradas.length)+'</div><div class="nota">de '+num(todos.length)+' registro(s)</div></div></div>'+
+      '<div class="cartao" style="margin-bottom:14px">'+
+        '<div class="linha">'+
+          '<div><label for="filtroPendVeiculo">Veículo</label><select id="filtroPendVeiculo" onchange="aplicarFiltrosPendencias()">'+opcoesFiltroPendencias(placas,FILTRO_PEND_VEICULO,'Todos os veículos')+'</select></div>'+
+          '<div><label for="filtroPendTipo">Tipo de pendência</label><select id="filtroPendTipo" onchange="aplicarFiltrosPendencias()">'+opcoesFiltroPendencias(tipos,FILTRO_PEND_TIPO,'Todos os tipos')+'</select></div>'+
+          '<div><label for="filtroPendSituacao">Situação</label><select id="filtroPendSituacao" onchange="aplicarFiltrosPendencias()">'+
+            ['ABERTAS','PENDENTE','EM ANÁLISE','INFORMATIVO','RESOLVIDO','TODOS'].map(function(sit){
+              var rot = sit === 'ABERTAS' ? 'Em aberto (esconde resolvidas e informativos)' : sit;
+              var n = sit === 'ABERTAS' ? todos.length - resolvidos - informativos
+                    : sit === 'TODOS' ? todos.length
+                    : todos.filter(function(p){ return p.status === sit; }).length;
+              return '<option value="'+sit+'"'+(sit===FILTRO_PEND_SITUACAO?' selected':'')+'>'+
+                esc(rot)+' ('+n+')</option>';
+            }).join('')+'</select></div>'+
+          '<div style="flex:0 0 auto;align-self:flex-end"><button class="acao secundaria" onclick="limparFiltrosPendencias()"'+(filtrosAtivos?'':' disabled')+'>Limpar filtros</button></div>'+
+        '</div></div>'+
+      (linhas || (todos.length ? '<div class="aviso">Nenhuma pendência corresponde aos filtros selecionados.</div>' : '<div class="ok-caixa">Nenhuma pendência ativa. Os dados estão consistentes.</div>'));
+  }
+
+  function telaPendencias() {
+    carregando('carregando pendências…');
+    google.script.run.withSuccessHandler(renderPendencias).withFailureHandler(falha).webPendencias(TOKEN);
+  }
+
+  function salvarPendencia(linha) {
+    var statusP = el('pst_'+linha).value;
+    var obs = el('pobs_'+linha).value;
+    // Manda junto o problema que ESTA tela está mostrando nessa linha. Se alguém
+    // revalidou no meio, o servidor recusa em vez de gravar no item errado.
+    var atual = (PENDENCIAS_CLIENTE && PENDENCIAS_CLIENTE.linhas || [])
+      .filter(function (p) { return p.linha === linha; })[0];
+    google.script.run.withSuccessHandler(function(r){
+      status(r.mensagem || 'Pendência atualizada.', r.ok === false);
+      telaPendencias();
+    }).withFailureHandler(falha)
+      .webAtualizarPendencia(TOKEN, linha, statusP, obs, atual ? atual.problema : '');
+  }
+
+  function revalidarPendencias() {
+    carregando('revalidando dados…');
+    google.script.run.withSuccessHandler(function(d){
+      atualizarSelo(d.total || 0);
+      telaPendencias();
+    }).withFailureHandler(falha).webRevalidarPendencias(TOKEN);
+  }
+
+  var DEP_COMPETENCIA = '';
+  var DEP_ANALISE = null;
+  var DEP_DIVERG = null;
+  var DEP_FORA = [];   // veículos com depreciação fora do último dia, aguardando confirmação de data
+

@@ -1,0 +1,96 @@
+  // ------------------------------------------- CTe de terceiros (V5.1)
+  //
+  // Dois passos, como toda importação deste sistema: conferir e só então
+  // gravar. Aqui o motivo é mais forte que nos outros — são dezenas de XML que
+  // o operador não abriu um a um, e o total da pasta é a única coisa que ele
+  // consegue comparar com a fatura da transportadora.
+  var CTE_PREVIA = null;
+
+  function telaCte() {
+    CTE_PREVIA = null;
+    el('tela').innerHTML =
+      '<h2 class="titulo">CTe de terceiros</h2>' +
+      '<p class="sub">Coloque os arquivos <b>.xml</b> dos conhecimentos na pasta ' +
+        '<b>CTe Terceiros</b> do Drive e clique em conferir. O frete de terceiro fica ' +
+        '<b>fora</b> do Resumo e do documento da contabilidade — ele serve para comparar ' +
+        'com o custo da frota própria, loja a loja.</p>' +
+      '<div class="cartao">' +
+        '<button class="acao" onclick="cteAnalisar(this)">🔎 Conferir a pasta</button> ' +
+        '<span class="sub2" id="ctePastaLink"></span>' +
+        '<div id="ctePrevia" style="margin-top:12px"></div>' +
+      '</div>';
+    cteAnalisar(null);
+  }
+
+  function cteAnalisar(botao) {
+    el('ctePrevia').innerHTML = '<div class="carregando">lendo a pasta…</div>';
+    function pedir(pronto, erro) {
+      google.script.run.withSuccessHandler(function (r) {
+        if (pronto) pronto();
+        CTE_PREVIA = r;
+        el('ctePrevia').innerHTML = ctePreviaHtml(r);
+        if (el('ctePastaLink') && r.urlPasta) {
+          el('ctePastaLink').innerHTML = '— <a href="' + esc(r.urlPasta) +
+            '" target="_blank" rel="noopener">abrir a pasta no Drive</a>';
+        }
+      }).withFailureHandler(function (e) {
+        if (erro) erro(e); else el('ctePrevia').innerHTML =
+          '<div class="erro-caixa">' + esc(e.message) + '</div>';
+      }).webCteAnalisar(TOKEN);
+    }
+    if (botao) comVigia(botao, 'Lendo…', pedir); else pedir(null, null);
+  }
+
+  function ctePreviaHtml(r) {
+    if (!r || !r.ok) return '<div class="erro-caixa">Não consegui ler a pasta.</div>';
+    var emitentes = (r.porEmitente || []).map(function (e) {
+      return '<tr><td>' + esc(e.emitente) + '</td><td class="num">' + brl(e.valor) + '</td></tr>';
+    }).join('');
+    var amostra = (r.amostra || []).map(function (c) {
+      return '<tr><td>' + esc(c.numero) + '</td><td>' + esc(c.emitente) + '</td>' +
+        '<td>' + esc(c.destinatario) + '</td>' +
+        '<td>' + (c.centro ? esc(c.centro) : '<span class="chip">sem loja</span>') + '</td>' +
+        '<td class="num">' + brl(c.valor) + '</td></tr>';
+    }).join('');
+    return (r.novos
+        ? '<div class="ok-caixa"><b>Confira contra a fatura da transportadora.</b><br>' +
+          '<span style="font-size:19px"><b>' + num(r.novos, 0) + ' CTe novos • ' +
+          brl(r.total) + '</b></span></div>'
+        : '<div class="ok-caixa">Nenhum CTe novo na pasta.</div>') +
+      (r.repetidos ? '<div class="sub2">' + num(r.repetidos, 0) +
+        ' já estavam na base e serão ignorados.</div>' : '') +
+      (r.cancelados ? '<div class="aviso">' + num(r.cancelados, 0) +
+        ' cancelado(s) ou denegado(s) não entram: a conta é o que foi prestado.</div>' : '') +
+      (r.totalSemLoja ? '<div class="aviso"><b>' + num(r.totalSemLoja, 0) +
+        ' sem loja identificada.</b> A ligação é pelo <b>CNPJ do destinatário</b>; ' +
+        'preencha a coluna CNPJ no cadastro de Centros de custo. Sem isso eles entram ' +
+        'na base, mas ficam fora da comparação por loja.<div class="sub2">' +
+        (r.semLoja || []).map(function (s) {
+          return esc(s.nome || '(sem nome)') + ' — ' + esc(s.cnpj || '(sem CNPJ)');
+        }).join(' • ') + '</div></div>' : '') +
+      (r.totalRecusados ? '<div class="aviso">' + num(r.totalRecusados, 0) +
+        ' arquivo(s) não puderam ser lidos.<div class="sub2">' +
+        (r.recusados || []).map(function (x) {
+          return esc(x.arquivo) + ': ' + esc(x.motivo);
+        }).join('<br>') + '</div></div>' : '') +
+      (r.truncada ? '<div class="aviso">A pasta tem mais de ' + num(r.limite, 0) +
+        ' arquivos. Importe e rode de novo para continuar de onde parou.</div>' : '') +
+      (emitentes ? '<p class="sub" style="margin:12px 0 4px"><b>Por transportadora</b></p>' +
+        '<table class="tabela"><tbody>' + emitentes + '</tbody></table>' : '') +
+      (amostra ? '<p class="sub" style="margin:12px 0 4px"><b>Amostra</b></p>' +
+        '<table class="tabela"><thead><tr><th>Nº</th><th>Emitente</th><th>Destinatário</th>' +
+        '<th>Loja</th><th class="num">Valor</th></tr></thead><tbody>' + amostra +
+        '</tbody></table>' : '') +
+      (r.novos ? '<div style="margin-top:12px"><button class="acao" onclick="cteImportar(this)">' +
+        '✅ Importar ' + num(r.novos, 0) + ' CTe</button></div>' : '');
+  }
+
+  function cteImportar(botao) {
+    comVigia(botao, 'Importando…', function (pronto, erro) {
+      google.script.run.withSuccessHandler(function (r) {
+        pronto();
+        status(r.mensagem, !r.ok);
+        if (r.ok && r.dados) { CTE_PREVIA = r.dados; el('ctePrevia').innerHTML = ctePreviaHtml(r.dados); }
+      }).withFailureHandler(erro).webCteImportar(TOKEN);
+    });
+  }

@@ -1,0 +1,304 @@
+  // ------------------------------------------------- manutenção preventiva
+  var PREV_DADOS = null;
+  var PREV_FILTRO = 'ATENCAO';
+
+  var COR_SITUACAO_PREV = {
+    'VENCIDA': 'background:#fce4e4;color:#A52422',
+    'A VENCER': 'background:#fff4e5;color:#7a4f00',
+    'SEM REGISTRO': 'background:#eef1f5;color:#44505f',
+    'EM DIA': 'background:#e2efda;color:#2f6b1f'
+  };
+
+  function hojeIsoLocal() {
+    var d = new Date();
+    return d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2) + '-' + ('0' + d.getDate()).slice(-2);
+  }
+
+  function telaPreventiva() {
+    carregando('calculando vencimentos…');
+    google.script.run.withSuccessHandler(function (d) {
+      PREV_DADOS = d;
+      desenharPreventiva();
+    }).withFailureHandler(falha).webPreventiva(TOKEN);
+  }
+
+  function desenharPreventiva() {
+    var d = PREV_DADOS;
+    var c = d.contagem || {};
+    var semPlano = !d.plano.length;
+    var kpi = function (rotulo, valor, cor) {
+      return '<div class="kpi"><div class="rotulo">' + esc(rotulo) + '</div><div class="valor"' +
+        (cor ? ' style="color:' + cor + '"' : '') + '>' + num(valor || 0) + '</div></div>';
+    };
+    var filtros = [['ATENCAO', 'Vencidas e a vencer'], ['SEM REGISTRO', 'Sem registro'], ['TODAS', 'Todas']];
+    el('tela').innerHTML =
+      '<h2 class="titulo">Manutenção preventiva</h2>' +
+      '<p class="sub">O sistema avisa antes de vencer: troca de óleo, revisão, pneus. O km atual vem do último ' +
+        'abastecimento. "A vencer" = faltam até ' + num(d.avisoKm) + ' km ou ' + num(d.avisoDias) + ' dias.</p>' +
+      (semPlano
+        ? '<div class="aviso"><b>Nenhum plano cadastrado.</b> ' + (d.podeEditarPlano
+            ? 'Monte o plano no fim da tela (há uma sugestão pronta para começar).'
+            : 'Peça a um administrador para cadastrar o plano de manutenção.') + '</div>'
+        : '') +
+      '<div class="kpis">' +
+        kpi('Vencidas', c['VENCIDA'], '#A52422') + kpi('A vencer', c['A VENCER'], '#A66300') +
+        kpi('Sem registro', c['SEM REGISTRO']) + kpi('Em dia', c['EM DIA'], '#2f6b1f') +
+      '</div>' +
+      (d.podeRegistrar && !semPlano ? blocoRegistrarPreventiva() : '') +
+      '<div class="cartao">' +
+        '<div class="linha" style="align-items:center;margin-bottom:10px">' +
+          filtros.map(function (f) {
+            return '<button class="acao' + (PREV_FILTRO === f[0] ? '' : ' secundaria') + '" style="flex:0 0 auto" ' +
+              'onclick="prevFiltrar(' + jsArg(f[0]) + ')">' + esc(f[1]) + '</button>';
+          }).join('') +
+          '<input id="prevBusca" placeholder="filtrar placa ou serviço" style="flex:1 1 180px" oninput="prevDesenharLista()">' +
+        '</div>' +
+        '<div id="prevLista"></div>' +
+      '</div>' +
+      blocoRecentesPreventiva() +
+      (d.podeEditarPlano ? blocoPlanoPreventiva() : '');
+    prevDesenharLista();
+    if (d.podeEditarPlano) prevMontarPlano();
+  }
+
+  function prevFiltrar(f) { PREV_FILTRO = f; desenharPreventiva(); }
+
+  function prevDesenharLista() {
+    var termo = String((el('prevBusca') && el('prevBusca').value) || '').trim().toUpperCase();
+    var itens = PREV_DADOS.itens.filter(function (i) {
+      if (PREV_FILTRO === 'ATENCAO' && ['VENCIDA', 'A VENCER'].indexOf(i.situacao) === -1) return false;
+      if (PREV_FILTRO === 'SEM REGISTRO' && i.situacao !== 'SEM REGISTRO') return false;
+      if (termo && (i.placa + ' ' + i.servico + ' ' + i.descricao).toUpperCase().indexOf(termo) === -1) return false;
+      return true;
+    });
+    if (!itens.length) {
+      el('prevLista').innerHTML = '<div class="sub">Nada para mostrar neste filtro.</div>';
+      return;
+    }
+    var falta = function (i) {
+      var p = [];
+      if (i.faltamKm !== null) p.push(i.faltamKm <= 0 ? 'passou ' + num(-i.faltamKm) + ' km' : num(i.faltamKm) + ' km');
+      if (i.faltamDias !== null) p.push(i.faltamDias <= 0 ? 'venceu há ' + num(-i.faltamDias) + ' d' : num(i.faltamDias) + ' dias');
+      return p.join(' • ');
+    };
+    var podeMarcar = PREV_DADOS.podeRegistrar && !!el('prevPlaca');
+    el('prevLista').innerHTML = '<div class="rolagem"><table><thead><tr>' +
+      '<th>Situação</th><th>Placa</th><th>Veículo</th><th>Serviço</th><th>Última vez</th>' +
+      '<th class="num">KM atual</th><th>Próxima</th><th>Falta</th>' +
+      (podeMarcar ? '<th></th>' : '') + '</tr></thead><tbody>' +
+      itens.slice(0, 500).map(function (i) {
+        var proxima = [i.proximoKm !== null ? num(i.proximoKm) + ' km' : '', i.proximaData || '']
+          .filter(Boolean).join(' ou ');
+        var ultima = i.ultimaData ? i.ultimaData + (i.ultimoKm !== null ? ' • ' + num(i.ultimoKm) + ' km' : '') : '—';
+        return '<tr><td><span class="chip" style="' + (COR_SITUACAO_PREV[i.situacao] || '') + '">' +
+          esc(i.situacao) + '</span></td><td><b>' + esc(i.placa) + '</b></td><td>' + esc(i.descricao) +
+          '</td><td>' + esc(i.servico) + '</td><td>' + esc(ultima) + '</td><td class="num">' +
+          (i.kmAtual !== null ? num(i.kmAtual) : '—') + '</td><td>' + esc(proxima || '—') + '</td><td>' +
+          esc(falta(i)) + '</td>' +
+          (podeMarcar
+            ? '<td><button class="acao secundaria" style="padding:4px 10px;font-size:12px" onclick="prevPreencher(' +
+              jsArg(i.placa) + ',' + jsArg(i.servico) + ')">feito</button></td>'
+            : '') + '</tr>';
+      }).join('') + '</tbody></table></div>' +
+      (itens.length > 500 ? '<div class="contagem">primeiros 500 de ' + num(itens.length) + '</div>' : '');
+  }
+
+  function blocoRegistrarPreventiva() {
+    var placas = {};
+    PREV_DADOS.itens.forEach(function (i) { placas[i.placa] = i.descricao; });
+    return '<div class="cartao" id="prevFormulario"><b>Registrar manutenção feita</b>' +
+      '<p class="sub" style="margin:6px 0 10px">Use depois de lançar a despesa da oficina. Sem KM, o sistema usa a última leitura do odômetro.</p>' +
+      '<datalist id="prevPlacas">' + Object.keys(placas).sort().map(function (p) {
+        return '<option value="' + esc(p) + '">' + esc(placas[p]) + '</option>';
+      }).join('') + '</datalist>' +
+      '<div class="linha">' +
+        '<div style="flex:1 1 140px"><label for="prevPlaca">Placa</label><input id="prevPlaca" list="prevPlacas"></div>' +
+        '<div style="flex:2 1 200px"><label for="prevServico">Serviço</label><select id="prevServico">' +
+          PREV_DADOS.servicos.map(function (s) { return '<option>' + esc(s) + '</option>'; }).join('') +
+        '</select></div>' +
+        '<div style="flex:1 1 140px"><label for="prevData">Data</label><input type="date" id="prevData" value="' + hojeIsoLocal() + '"></div>' +
+        '<div style="flex:1 1 120px"><label for="prevKm">KM</label><input type="number" id="prevKm" min="0" placeholder="último lido"></div>' +
+      '</div>' +
+      '<label for="prevObs">Observação</label><input id="prevObs" maxlength="300" placeholder="opcional: oficina, nota, peças">' +
+      '<button class="acao" style="margin-top:10px" onclick="prevRegistrar(this)">✔ Registrar</button></div>';
+  }
+
+  function prevPreencher(placa, servico) {
+    el('prevPlaca').value = placa;
+    el('prevServico').value = servico;
+    el('prevKm').value = '';
+    el('prevFormulario').scrollIntoView({ behavior: 'smooth' });
+    el('prevData').focus();
+  }
+
+  function prevRegistrar(botao) {
+    botao.disabled = true;
+    google.script.run.withSuccessHandler(function (r) {
+      botao.disabled = false;
+      status(r.mensagem, !r.ok);
+      if (r.ok) telaPreventiva();
+    }).withFailureHandler(function (e) { botao.disabled = false; status(e.message, true); })
+      .webPreventivaRegistrar(TOKEN, {
+        placa: el('prevPlaca').value, servico: el('prevServico').value, data: el('prevData').value,
+        km: el('prevKm').value, observacao: el('prevObs').value
+      });
+  }
+
+  function blocoRecentesPreventiva() {
+    var r = PREV_DADOS.recentes;
+    if (!r.length) return '';
+    return '<div class="cartao"><b>Últimos registros</b><div class="rolagem" style="margin-top:8px"><table><thead><tr>' +
+      '<th>Data</th><th>Placa</th><th>Serviço</th><th class="num">KM</th><th>Observação</th><th>Por</th>' +
+      (PREV_DADOS.podeRegistrar ? '<th></th>' : '') + '</tr></thead><tbody>' +
+      r.map(function (x) {
+        return '<tr><td>' + esc(x.data) + '</td><td>' + esc(x.placa) + '</td><td>' + esc(x.servico) +
+          '</td><td class="num">' + (x.km !== null ? num(x.km) : '') + '</td><td>' + esc(x.observacao) +
+          '</td><td>' + esc(x.por) + '</td>' +
+          (PREV_DADOS.podeRegistrar && x.id
+            ? '<td><button class="acao perigo" style="padding:4px 10px;font-size:12px" onclick="prevExcluir(' +
+              jsArg(x.id) + ',' + jsArg(x.placa + ' • ' + x.servico + ' • ' + x.data) + ')">excluir</button></td>'
+            : '<td></td>') + '</tr>';
+      }).join('') + '</tbody></table></div></div>';
+  }
+
+  function prevExcluir(id, rotulo) {
+    if (!confirm('Excluir o registro ' + rotulo + '?')) return;
+    google.script.run.withSuccessHandler(function (r) {
+      status(r.mensagem, !r.ok);
+      if (r.ok) telaPreventiva();
+    }).withFailureHandler(function (e) { status(e.message, true); }).webPreventivaExcluirRegistro(TOKEN, id);
+  }
+
+  // ----- plano (ADMIN)
+  function blocoPlanoPreventiva() {
+    var linhas = PREV_DADOS.plano.length ? PREV_DADOS.plano : [];
+    return '<div class="cartao"><b>Plano de manutenção</b>' +
+      '<p class="sub" style="margin:6px 0 10px">Por categoria (TODAS vale para todas). Um item da categoria substitui o de TODAS ' +
+        'para o mesmo serviço. Preencha km, meses ou os dois: vale o que vencer primeiro.</p>' +
+      '<div class="rolagem"><table><thead><tr><th>Categoria</th><th>Serviço</th><th>A cada (km)</th>' +
+        '<th>A cada (meses)</th><th>Ativo</th><th></th></tr></thead><tbody id="prevPlano"></tbody></table></div>' +
+      '<div class="linha" style="margin-top:10px">' +
+        '<button class="acao secundaria" style="flex:0 0 auto" onclick="prevPlanoLinha()">+ Item</button>' +
+        (!linhas.length ? '<button class="acao secundaria" style="flex:0 0 auto" onclick="prevPlanoSugerido()">Usar plano sugerido</button>' : '') +
+        '<button class="acao" style="flex:0 0 auto" onclick="prevSalvarPlano(this)">Salvar plano</button>' +
+      '</div></div>';
+  }
+
+  /** Preenche o editor do plano depois que a tela está no DOM. */
+  function prevMontarPlano() {
+    if (!el('prevPlano')) return;
+    var linhas = PREV_DADOS.plano;
+    linhas.forEach(function (i) { prevPlanoLinha(i); });
+    if (!linhas.length) prevPlanoLinha();
+  }
+
+  function prevPlanoLinha(item) {
+    var i = item || { categoria: 'TODAS', servico: '', km: '', meses: '', ativo: true };
+    var cats = ['TODAS'].concat(PREV_DADOS.categorias || []);
+    var tr = document.createElement('tr');
+    tr.innerHTML =
+      '<td><select>' + cats.map(function (c) {
+        return '<option' + (String(c).toUpperCase() === String(i.categoria).toUpperCase() ? ' selected' : '') + '>' + esc(c) + '</option>';
+      }).join('') + '</select></td>' +
+      '<td><input maxlength="80" value="' + esc(i.servico) + '"></td>' +
+      '<td><input type="number" min="1" value="' + esc(i.km) + '"></td>' +
+      '<td><input type="number" min="1" step="1" value="' + esc(i.meses) + '"></td>' +
+      '<td><input type="checkbox"' + (i.ativo === false ? '' : ' checked') + '></td>' +
+      '<td><button class="acao secundaria" style="padding:4px 10px;font-size:12px">remover</button></td>';
+    tr.querySelector('button').addEventListener('click', function () { tr.parentNode.removeChild(tr); });
+    el('prevPlano').appendChild(tr);
+  }
+
+  function prevPlanoSugerido() {
+    el('prevPlano').innerHTML = '';
+    PREV_DADOS.planoSugerido.forEach(function (s) {
+      prevPlanoLinha({ categoria: s[0], servico: s[1], km: s[2], meses: s[3], ativo: true });
+    });
+  }
+
+  function prevSalvarPlano(botao) {
+    var linhas = Array.prototype.map.call(el('prevPlano').querySelectorAll('tr'), function (tr) {
+      var c = tr.querySelectorAll('select, input');
+      return { categoria: c[0].value, servico: c[1].value, km: c[2].value, meses: c[3].value, ativo: c[4].checked };
+    });
+    botao.disabled = true;
+    google.script.run.withSuccessHandler(function (r) {
+      botao.disabled = false;
+      status(r.mensagem, !r.ok);
+      if (r.ok) telaPreventiva();
+    }).withFailureHandler(function (e) { botao.disabled = false; status(e.message, true); })
+      .webPreventivaSalvarPlano(TOKEN, linhas);
+  }
+
+  // ------------------------------------------------ arquivar anos antigos
+  function telaArquivo(ano) {
+    carregando('calculando o que pode ser arquivado…');
+    google.script.run.withSuccessHandler(desenharArquivo).withFailureHandler(falha)
+      .webArquivoPrevia(TOKEN, ano || null);
+  }
+
+  function desenharArquivo(d) {
+    var p = d.previa;
+    var anos = [];
+    for (var a = p.anoLimite; a >= p.anoLimite - 10; a--) anos.push(a);
+    el('tela').innerHTML =
+      '<h2 class="titulo">Arquivar anos antigos</h2>' +
+      '<p class="sub">Tira da base os lançamentos e cargas de anos fechados e guarda numa planilha de arquivo no Drive. ' +
+        'O sistema fica mais rápido. São mantidos os últimos ' + num(d.anosManter) + ' anos (competência aberta: ' +
+        esc(p.mesAberto) + '). Antes de qualquer mudança é feito um backup completo, e a cópia é conferida antes de apagar.</p>' +
+      '<div class="cartao">' +
+        '<label for="arqAno">Arquivar tudo até o fim de</label>' +
+        '<div class="linha"><select id="arqAno" style="flex:0 0 160px">' + anos.map(function (a) {
+          return '<option' + (a === p.anoAte ? ' selected' : '') + '>' + a + '</option>';
+        }).join('') + '</select>' +
+        '<button class="acao secundaria" style="flex:0 0 auto" onclick="telaArquivo(el(\'arqAno\').value)">Ver prévia</button></div>' +
+        '<div style="margin-top:12px">' +
+          (p.bloqueios.length ? '<div class="erro-caixa">' + p.bloqueios.map(esc).join('<br>') + '</div>' : '') +
+          '<div class="kpis">' +
+            '<div class="kpi"><div class="rotulo">Lançamentos que saem</div><div class="valor">' + num(p.qtdLancamentos) + '</div></div>' +
+            '<div class="kpi"><div class="rotulo">Valor</div><div class="valor">' + brl(p.valor) + '</div></div>' +
+            '<div class="kpi"><div class="rotulo">Cargas na bomba</div><div class="valor">' + num(p.qtdCargas) + '</div></div>' +
+            '<div class="kpi"><div class="rotulo">Competências</div><div class="valor">' + num(p.meses.length) + '</div></div>' +
+          '</div>' +
+          (p.porAno.length ? '<div class="sub2">' + p.porAno.map(function (x) {
+            return esc(x.ano) + ': ' + num(x.lancamentos) + ' lançamento(s), ' + brl(x.valor);
+          }).join(' • ') + '</div>' : '') +
+          (p.tanques.length ? '<div class="sub2" style="margin-top:6px">Saldo de abertura que fica na base: ' +
+            p.tanques.map(function (t) {
+              return esc(t.produto) + ' ' + num(t.litros, 3) + ' L (' + brl(t.valor) + ')';
+            }).join(' • ') + '</div>' : '') +
+          (p.podeArquivar
+            ? '<div class="aviso" style="margin-top:12px">Para confirmar, digite <b>ARQUIVAR ' + esc(p.anoAte) + '</b>. ' +
+                'Pode levar alguns minutos; não feche a tela.</div>' +
+              '<div class="linha"><input id="arqConfirma" placeholder="ARQUIVAR ' + esc(p.anoAte) + '" style="flex:1 1 200px">' +
+              '<button class="acao perigo" style="flex:0 0 auto" onclick="arqExecutar(this,' + jsArg(p.anoAte) + ')">Arquivar</button></div>'
+            : '') +
+          '<div id="arqSaida" style="margin-top:10px"></div>' +
+        '</div>' +
+      '</div>' +
+      (d.arquivos.length
+        ? '<div class="cartao"><b>Arquivos já feitos</b><ul style="margin:8px 0 0;padding-left:18px">' +
+            d.arquivos.map(function (a) {
+              return '<li><a href="' + esc(a.url) + '" target="_blank" rel="noopener">' + esc(a.nome) + '</a> • ' +
+                num(a.lancamentos) + ' lançamento(s) • ' + brl(a.valor) + ' • ' + esc(a.por || '') + '</li>';
+            }).join('') + '</ul></div>'
+        : '');
+  }
+
+  function arqExecutar(botao, ano) {
+    var texto = (el('arqConfirma').value || '').trim().toUpperCase();
+    if (texto !== 'ARQUIVAR ' + ano) { status('Digite exatamente: ARQUIVAR ' + ano, true); return; }
+    botao.disabled = true;
+    botao.textContent = 'Arquivando… (backup, cópia e conferência)';
+    google.script.run.withSuccessHandler(function (r) {
+      INICIO_CLIENTE = null;
+      el('arqSaida').innerHTML = r.ok
+        ? '<div class="ok-caixa">' + esc(r.mensagem) + (r.url ? ' <a href="' + esc(r.url) + '" target="_blank" rel="noopener">Abrir o arquivo</a>' : '') + '</div>'
+        : '<div class="erro-caixa">' + esc(r.mensagem) + '</div>';
+      botao.textContent = r.ok ? 'Concluído' : 'Tentar de novo';
+      botao.disabled = !!r.ok;
+    }).withFailureHandler(function (e) {
+      botao.disabled = false; botao.textContent = 'Tentar de novo';
+      el('arqSaida').innerHTML = '<div class="erro-caixa">' + esc(e.message) + '</div>';
+    }).webArquivoExecutar(TOKEN, ano, texto);
+  }
