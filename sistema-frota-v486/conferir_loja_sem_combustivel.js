@@ -159,7 +159,9 @@ console.log('\n1. Quem nasce bloqueado, lido do número e não do texto');
 // V5.0: a Loja 01 passou a PODER abastecer — decisão do usuário, com migração
 // própria (liberarCombustivelLoja01_). As demais lojas e os CB seguem iguais.
 // A faixa começa em 2, e é só isso que mudou.
-[['Loja 01', false], ['LOJA 1 - Tubarão', false], ['01', false], ['Loja 02', true], ['Loja 19', true],
+[['Loja 01', false], ['LOJA 1 - Tubarão', false], ['01', false],
+ ['Loja 05', false], ['loja 5', false], ['05', false],
+ ['Loja 02', true], ['Loja 04', true], ['Loja 06', true], ['Loja 19', true],
  ['loja 9', true], ['CB01', true], ['CB 10', true], ['Cb05', true],
  ['Loja 20', false], ['LOJA 21', false], ['CB11', false], ['CB 0', false],
  ['DEPÓSITO', false], ['ADM Central', false], ['Loja Matriz', false],
@@ -168,25 +170,39 @@ console.log('\n1. Quem nasce bloqueado, lido do número e não do texto');
     ctx.centroSemCombustivelPorPadrao_(par[0]) === par[1]);
 });
 
-console.log('\n1b. A migração da Loja 01');
-// Mudar o padrão não basta: a planilha em uso já tem a Loja 01 gravada como
-// NAO, e ela continuaria bloqueada para sempre. A migração conserta o que já
-// está lá — uma vez só, e sem apagar quem já estava liberado à mão.
+console.log('\n1b. Quem pode abastecer virou PARÂMETRO');
+// V5.2: era "Loja 01" cravado numa comparação (>= 2). Com a Loja 05 ganhando
+// bomba, duas exceções cravadas divergiriam da lista de verdade na primeira
+// mudança — e a terceira loja exigiria versão nova. Virou parâmetro.
 (function () {
   const fonte = fs.readFileSync('Codigo.gs', 'utf8');
-  ok('existe a migração', /function liberarCombustivelLoja01_/.test(fonte));
-  ok('e ela roda uma vez só',
-    /liberarCombustivelLoja01_[\s\S]{0,400}getProperty\(PROP_LOJA01_LIBERADA_\)/.test(fonte),
-    'sem a trava, toda instalação reescreveria o que o usuário tivesse mudado depois');
+  ok('existe o parâmetro', /\['LOJAS_COM_COMBUSTIVEL', LOJAS_COM_COMBUSTIVEL_PADRAO_,/.test(fonte));
+  ok('e o padrão traz as duas lojas liberadas',
+    /const LOJAS_COM_COMBUSTIVEL_PADRAO_ = 'Loja 01, Loja 05';/.test(fonte));
+  ok('a exceção NÃO está mais cravada na faixa',
+    !/>= 2 && Number\(loja\[1\]\) <= 19/.test(fonte),
+    'comparação cravada e lista de parâmetro são duas fontes para a mesma regra');
+  ok('o padrão consulta a lista', /function centroSemCombustivelPorPadrao_[\s\S]{0,600}lojasComCombustivel_\(\)/.test(fonte));
+
+  ok('existe a migração', /function liberarCombustivelDasLojas_/.test(fonte));
+  ok('a migração usa a MESMA lista do padrão',
+    /function liberarCombustivelDasLojas_[\s\S]{0,1600}lojaLiberadaParaCombustivel_\(/.test(fonte),
+    'duas definições de "quem pode abastecer" divergiriam na primeira mudança');
+  // A trava guarda QUAIS lojas foram migradas, não um "já rodei": com booleana,
+  // acrescentar a Loja 07 no parâmetro não faria nada numa planilha que já
+  // tinha migrado, e o sintoma seria "mexi e não aconteceu nada".
+  ok('a trava guarda a lista, não um booleano',
+    /String\(props\.getProperty\(PROP_LOJAS_LIBERADAS_\) \|\| ''\) === alvo/.test(fonte) &&
+    /props\.setProperty\(PROP_LOJAS_LIBERADAS_, alvo\)/.test(fonte),
+    'trava booleana impediria a PRÓXIMA loja de ser liberada');
   ok('grava a coluna inteira numa escrita só',
-    /function liberarCombustivelLoja01_[\s\S]{0,1200}getRange\(2, COL_CENTRO\.COMBUSTIVEL, n, 1\)\.setValues/.test(fonte),
-    'célula a célula é o custo mais caro do Apps Script');
+    /function liberarCombustivelDasLojas_[\s\S]{0,1400}getRange\(2, COL_CENTRO\.COMBUSTIVEL, n, 1\)\.setValues/.test(fonte));
   ok('e invalida o cache depois de gravar',
-    /function liberarCombustivelLoja01_[\s\S]{0,1400}CENTROS_COMBUSTIVEL_EXEC_ = null/.test(fonte));
-  ok('o padrão e a migração concordam sobre quem é a Loja 01',
-    /function ehLoja01_/.test(fonte) &&
-    ctx.centroSemCombustivelPorPadrao_('Loja 01') === false,
-    'duas definições de "Loja 01" divergiriam na primeira mudança');
+    /function liberarCombustivelDasLojas_[\s\S]{0,1600}CENTROS_COMBUSTIVEL_EXEC_ = null/.test(fonte));
+  ok('o nome do número da loja é lido de qualquer grafia',
+    ctx.numeroDaLoja_('Loja 05') === 5 && ctx.numeroDaLoja_('LOJA 5 - Criciúma') === 5 &&
+    ctx.numeroDaLoja_('05') === 5 && ctx.numeroDaLoja_('DEPÓSITO') === null,
+    'o cadastro escreve "Loja 05" e o parâmetro pode vir "loja 5"');
 })();
 
 console.log('\n2. Célula vazia é SIM: coluna nova não muda o que já funcionava');

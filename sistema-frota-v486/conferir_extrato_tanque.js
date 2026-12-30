@@ -51,7 +51,8 @@ vm.runInContext(fs.readFileSync('Codigo.gs', 'utf8') + `
     relatorioExtratoTanque_, relatorioAfericoes_, movimentosDoTanque_, saldoAntesDe_,
     estadoTanque_, intervaloDeDatas_, blocosDoRelatorio_, relatorioPorTipo_,
     CATALOGO_RELATORIOS, COL_CARGA, L_, TOTAL_COL_LANC, PRODUTO_DIESEL, PRODUTO_ARLA,
-    PREFIXO_AJUSTE_ESTOQUE_,
+    PREFIXO_AJUSTE_ESTOQUE_, blocoDiaADiaTanque_, relatorioExtratoArla_,
+    PRODUTOS_BOMBA,
   });
   exigirExecucaoLeitura_ = function () {};
   param_ = function (n) { return n === 'MES_REFERENCIA' ? '2026-11' : ''; };
@@ -225,6 +226,34 @@ console.log('\n8. Os dois relatórios estão no catálogo e no despacho');
     ctx.CATALOGO_RELATORIOS[nome].colunas.length ===
       ctx.relatorioPorTipo_(nome, null, null, null, '', null).colunas.length);
 });
+
+console.log('\nO Arla tem a MESMA ficha de estoque do diesel');
+// Pedido do usuário: "o extrato do Arla tem que ser igual do diesel". Eram
+// genuinamente diferentes — o diesel tinha o dia a dia (uma linha por dia, com
+// o saldo ao fim dele) e o Arla só o movimento a movimento, que obriga quem
+// confere a refazer a soma do dia.
+(function () {
+  const fonte = fs.readFileSync('Codigo.gs', 'utf8');
+  ok('a ficha de estoque tem dono único',
+    (fonte.match(/function blocoDiaADiaTanque_/g) || []).length === 1,
+    'duas fichas escritas em lugares diferentes somariam o ajuste de jeitos diferentes');
+  ok('o extrato do tanque monta uma ficha por PRODUTO, não só a do principal',
+    /PRODUTOS_BOMBA\.forEach\(function \(produto\) \{\s*\n\s*const bloco = blocoDiaADiaTanque_\(produto, janela\);/.test(fonte),
+    'só o primeiro produto teria ficha, e o Arla ficaria de fora para sempre');
+  ok('e o extrato do Arla usa o MESMO dono',
+    /function relatorioExtratoArla_[\s\S]{0,4000}blocoDiaADiaTanque_\(PRODUTO_ARLA, janela\)/.test(fonte));
+  ok('o movimento a movimento do Arla continua, abaixo da ficha',
+    /blocoDiaADiaTanque_\(PRODUTO_ARLA, janela\)[\s\S]{0,400}blocoTanqueArla_\(janela\)/.test(fonte),
+    'a ficha responde "como ficou o saldo"; o movimento responde "o que aconteceu"');
+  ok('a ficha não existe quando não houve movimento',
+    /if \(!m\.cargas\.length && !m\.baixas\.length && !m\.ajustes\.length\) return null;/.test(fonte),
+    'bloco vazio no relatório é ruído que ensina a rolar a página sem ler');
+  // E o cálculo: entradas e ajustes somam, baixa subtrai.
+  ok('a conta do saldo do dia é a mesma dos dois lados',
+    /saldo \+= d\.entrada \+ d\.ajuste - d\.baixa;/.test(fonte) &&
+    (fonte.match(/d\.entrada \+ d\.ajuste - d\.baixa/g) || []).length === 1,
+    'uma segunda cópia da conta é a chance de uma somar o ajuste e a outra subtrair');
+})();
 
 console.log(falhas ? '\n' + falhas + ' FALHA(S) de ' + provas : '\nTUDO OK: ' + provas + ' provas');
 process.exit(falhas ? 1 : 0);

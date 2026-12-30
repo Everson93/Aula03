@@ -6079,6 +6079,56 @@ mortos.
 **Precisa rodar "Instalar / atualizar sistema"**: aba CTe Terceiros e a coluna
 CNPJ no cadastro de lojas.
 
+## V5.2.0 — três ajustes pedidos, e duas exceções que viraram parâmetro
+
+### O extrato do Arla ficou igual ao do diesel
+
+Eram genuinamente diferentes. O diesel tinha a **ficha de estoque** — uma linha
+por dia, com o saldo ao fim dele —, e o Arla só o movimento a movimento. O
+movimento responde *"o que aconteceu neste dia?"*; a ficha responde *"como ficou
+o saldo?"*, e é ela que se põe na frente de quem vai conferir, porque não obriga
+a refazer a soma do dia.
+
+A ficha virou **dono único** (`blocoDiaADiaTanque_`) e os dois relatórios a
+usam. Dentro do "Extrato do tanque" ela passou a ser montada por **produto**,
+não só para o primeiro — era um `porProduto[0]` que deixava o Arla de fora para
+sempre. O movimento a movimento do Arla continua, logo abaixo: um não substitui
+o outro.
+
+Duas cópias da mesma ficha seriam duas chances de uma somar o ajuste e a outra
+subtrair, e a divergência só apareceria quando alguém comparasse os dois
+relatórios lado a lado. O mutante que inverte o sinal do ajuste morre.
+
+### Máquina não pede KM
+
+Empilhadeira e trator medem **horímetro**, não quilometragem. Cobrar KM delas
+produzia pendência que ninguém consegue resolver — e pendência que não procede
+ensina a ignorar a lista inteira, que é o jeito mais caro de perder a
+ferramenta.
+
+O mecanismo já existia e estava certo: `SEM_KM` é parâmetro, não lista fixa. Só
+faltava `Maquina` no padrão, ao lado de `Carreta`.
+
+### Loja 05 pode abastecer, e a próxima também vai poder
+
+Era `Loja 01` cravado numa comparação (`>= 2`). Com a 05 entrando, seriam **duas
+exceções cravadas** — e elas divergiriam da lista de verdade na primeira
+mudança, além de exigir versão nova a cada loja que ganhar bomba.
+
+Virou o parâmetro **`LOJAS_COM_COMBUSTIVEL`**, padrão `Loja 01, Loja 05`. O
+padrão de cadastro e a migração consultam a **mesma** lista, comparando pelo
+NÚMERO da loja — o cadastro escreve "Loja 05" e o parâmetro pode vir "loja 5".
+
+O detalhe que faz a diferença: a trava da migração guarda **quais** lojas foram
+liberadas, não um "já rodei". Com booleana, acrescentar a Loja 07 ao parâmetro
+não faria nada numa planilha que já migrou, e o sintoma seria *"mexi e não
+aconteceu nada"* — o pior tipo de defeito, porque não parece defeito.
+
+56 suítes, 2.465 provas. 8 mutantes mortos.
+
+**Precisa rodar "Instalar / atualizar sistema"**: dois parâmetros novos, e é o
+Instalar que libera a Loja 05 no cadastro.
+
 # Pendente
 
 - **IPVA contado duas vezes no Resumo.** O usuário confirmou em 30/10/2026

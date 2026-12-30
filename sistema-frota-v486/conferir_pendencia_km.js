@@ -182,7 +182,8 @@ ctx.globalThis = ctx;
 vm.createContext(ctx);
 vm.runInContext(fs.readFileSync(arquivo, 'utf8') + `
   Object.assign(globalThis, { coletarProblemas_, acaoDaPendencia_, R_, TOTAL_COL_RESUMO,
-    periodoAtual_, salvarLancamento_, ABAS, COL_LANC, L_, COL_VEIC, COL_CENTRO });
+    periodoAtual_, salvarLancamento_, ABAS, COL_LANC, L_, COL_VEIC, COL_CENTRO,
+    ehSemKm_, termosSemKm_, SEM_KM_PADRAO_ });
   exigirExecucaoOperacional_ = function () {};
   exigirExecucaoLeitura_ = function () {};
   exigirExecucaoMutacao_ = function () {};
@@ -439,6 +440,32 @@ console.log('\n5. Depreciação com data do fim do período não é "período fu
 
   abas['Lançamentos'].dados.length = antes;
   vm.runInContext('invalidarCacheLancamentos_();', ctx);
+})();
+
+console.log('\n6. Máquina não pede KM');
+// Empilhadeira e trator medem HORÍMETRO, não quilometragem. Cobrar KM delas
+// produz pendência que ninguém consegue resolver — e pendência que não procede
+// ensina a ignorar a lista inteira, que é o jeito mais caro de perder a
+// ferramenta.
+(function () {
+  const fonte = fs.readFileSync('Codigo.gs', 'utf8');
+  ok('o padrão de "sem KM" inclui Maquina',
+    /const SEM_KM_PADRAO_ = 'Carreta, Maquina';/.test(fonte),
+    'a carreta já estava; a máquina faltava');
+  ok('e continua sendo PARÂMETRO, não lista fixa',
+    /\['SEM_KM', SEM_KM_PADRAO_,/.test(fonte) &&
+    /paramOuPadrao_\('SEM_KM', SEM_KM_PADRAO_\)/.test(fonte),
+    'cravar a lista no código exigiria versão nova para cada categoria que entrar');
+  // A regra casa por CONTÉM na categoria: "Maquina" pega "Maquina Pesada".
+  const termos = ctx.termosSemKm_ ? ctx.termosSemKm_() : null;
+  ok('a categoria é comparada sem acento e sem caixa',
+    ctx.ehSemKm_('Máquina', '', ['MAQUINA']) === true &&
+    ctx.ehSemKm_('maquina pesada', '', ['MAQUINA']) === true,
+    'o cadastro escreve "Máquina" e o parâmetro pode vir "maquina"');
+  ok('e um truck continua pedindo KM',
+    ctx.ehSemKm_('Truck Normal', '', ['CARRETA', 'MAQUINA']) === false);
+  ok('a carreta não deixou de ser isenta',
+    ctx.ehSemKm_('Carreta Frigorifica', '', ['CARRETA', 'MAQUINA']) === true);
 })();
 
 if (falhas) {

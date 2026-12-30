@@ -641,6 +641,25 @@ const LETRA_COMBUSTIVEL_ = { 'Gasolina': 'G', 'Diesel': 'D', 'Flex': 'F', 'Etano
 const TOTAL_COL_VEIC = totalColunas_(COL_VEIC);
 
 /** Parametros gravados na aba Parâmetros, na ordem em que sao escritos. */
+/**
+ * Categorias e descricoes que NAO pedem leitura de KM.
+ *
+ * Carreta nao tem odometro: o KM e do cavalo que a puxa. Maquina tampouco —
+ * empilhadeira e trator medem HORIMETRO, e cobrar quilometragem delas produz
+ * pendencia que ninguem consegue resolver. Pendencia que nao procede ensina a
+ * ignorar a lista inteira, que e o jeito mais caro de perder uma ferramenta.
+ */
+const SEM_KM_PADRAO_ = 'Carreta, Maquina';
+
+/**
+ * Lojas que podem abastecer na bomba interna.
+ *
+ * A regra geral e o contrario: loja nao abastece, so o deposito e a operacao
+ * interna. Mas alguma filial tem bomba, e isso muda com o tempo — virou
+ * parametro para nao exigir uma versao nova a cada loja que ganha bomba.
+ */
+const LOJAS_COM_COMBUSTIVEL_PADRAO_ = 'Loja 01, Loja 05';
+
 const PARAMETROS_PADRAO = [
   ['MES_REFERENCIA', '2026-07', 'Período aberto, no formato AAAA-MM'],
   ['EMPRESA', 'GIASSI & CIA. LTDA.', 'Nome exibido no cabeçalho dos relatórios'],
@@ -667,9 +686,11 @@ const PARAMETROS_PADRAO = [
     'Carreta Frigorifica | ' +
     'Apoio: Carro, Moto, Leve | Operação interna: Empilhadeira/Paleteira, Maquina',
     'Grupos de frota para os indicadores. Formato: Nome: categoria, categoria | Nome: ...'],
-  ['SEM_KM', 'Carreta',
+  ['SEM_KM', SEM_KM_PADRAO_,
     'Veículos sem KM: termos separados por vírgula. Vale se a categoria CONTÉM o termo ' +
     'ou se a descrição COMEÇA com ele. Esses veículos não pedem leitura de KM'],
+  ['LOJAS_COM_COMBUSTIVEL', LOJAS_COM_COMBUSTIVEL_PADRAO_,
+    'Lojas que PODEM abastecer, separadas por vírgula. As demais nascem bloqueadas'],
 ];
 
 /**
@@ -704,7 +725,7 @@ const BLOQUEIO_LOGIN_SEGUNDOS_ = 600;
 const PREFIXO_FALHA_LOGIN_ = 'LOGIN_FAIL_V46_';
 
 /** Blindagem operacional V4: saúde, autorreparo e backups sem abrir o editor. */
-const VERSAO_SISTEMA = '5.1.0';
+const VERSAO_SISTEMA = '5.2.0';
 const PASTA_BACKUPS_SISTEMA_ = 'Backups Sistema Frota';
 const PREFIXO_BACKUP_SISTEMA_ = 'Sistema_Frota_BACKUP_';
 const MAX_BACKUPS_SISTEMA_ = 30;
@@ -2139,7 +2160,7 @@ function montarAbasDeDados_() {
   // montar fórmulas, validações e relatórios.
   migrarCentroAcParaAdmCentral_();
   migrarGrupoTransporteParaEntregas_();
-  liberarCombustivelLoja01_();
+  liberarCombustivelDasLojas_();
   // V4.42: em planilha que ja rodava, o parametro GRUPOS_FROTA esta gravado sem
   // a categoria nova — e categoria fora de grupo cai em "Outros" sem avisar.
   garantirCategoriaNoGrupoDeTransporte_('Cavalo Mecanico');
@@ -8532,8 +8553,9 @@ const CATALOGO_RELATORIOS = {
 
   'Extrato do Arla 32': {
     descricao: 'Cada abastecimento de Arla 32 (interno e externo), o consolidado por veículo ' +
-      'com o Arla como % do diesel — o normal é 3% a 5% — e o movimento do tanque de Arla. ' +
-      'Sem datas, mostra o período aberto.',
+      'com o Arla como % do diesel — o normal é 3% a 5% — e o tanque de Arla com a MESMA ' +
+      'ficha de estoque do diesel: dia a dia, com o saldo ao fim de cada dia, mais o ' +
+      'movimento a movimento. Sem datas, mostra o período aberto.',
     somenteApp: true,
     fonte: 'lancamentos',
     filtros: ['centroLancamento', 'categoriaLancamento', 'veiculoLancamento'],
@@ -9087,18 +9109,52 @@ function centroSemCombustivelPorPadrao_(nome) {
   const cb = t.match(/^CB\s*0*(\d{1,2})\b/);
   if (cb) return Number(cb[1]) >= 1 && Number(cb[1]) <= 10;
   const loja = t.match(/^(?:LOJA\s*)?0*(\d{1,2})\b/);
-  if (loja) return Number(loja[1]) >= 2 && Number(loja[1]) <= 19;
+  if (loja) {
+    const n = Number(loja[1]);
+    // Faixa das lojas, menos as liberadas por decisao. Antes a excecao era a
+    // Loja 01 cravada numa comparacao (>= 2); com a 05 entrando, duas
+    // excecoes cravadas divergiriam da lista de verdade na primeira mudanca.
+    return n >= 1 && n <= 19 && !lojasComCombustivel_()[n];
+  }
   return false;
 }
 
-const PROP_LOJA01_LIBERADA_ = 'MIGRACAO_V452_LOJA01_COMBUSTIVEL';
+const PROP_LOJAS_LIBERADAS_ = 'MIGRACAO_LOJAS_COMBUSTIVEL';
 
 /** A Loja 01 (nao a CB01) pelo numero, como em centroSemCombustivelPorPadrao_. */
-function ehLoja01_(nome) {
+/**
+ * O NUMERO da loja, lido de qualquer grafia: "Loja 01", "LOJA 1 - Tubarão",
+ * "01" e "Loja 1" sao a mesma. Devolve null para quem nao e loja numerada.
+ */
+function numeroDaLoja_(nome) {
   const t = String(nome == null ? '' : nome).trim().toUpperCase()
     .normalize('NFD').replace(/[\u0300-\u036f]/g, '');
   const m = t.match(/^(?:LOJA\s*)?0*(\d{1,2})\b/);
-  return !!m && Number(m[1]) === 1;
+  return m ? Number(m[1]) : null;
+}
+
+/**
+ * As lojas liberadas para abastecer, do parametro.
+ *
+ * Era "Loja 01" cravado no codigo. Virou lista porque isto muda: a Loja 05
+ * ganhou bomba depois da 01, e a proxima nao pode exigir uma versao nova.
+ * Comparar pelo NUMERO, nao pelo texto, porque o cadastro escreve "Loja 05" e
+ * o parametro pode vir "loja 5".
+ */
+function lojasComCombustivel_() {
+  const numeros = {};
+  String(paramOuPadrao_('LOJAS_COM_COMBUSTIVEL', LOJAS_COM_COMBUSTIVEL_PADRAO_) || '')
+    .split(',').forEach(function (t) {
+      const n = numeroDaLoja_(t);
+      if (n !== null) numeros[n] = true;
+    });
+  return numeros;
+}
+
+/** Esta loja pode abastecer por decisao explicita? */
+function lojaLiberadaParaCombustivel_(nome) {
+  const n = numeroDaLoja_(nome);
+  return n !== null && lojasComCombustivel_()[n] === true;
 }
 
 /**
@@ -9108,10 +9164,14 @@ function ehLoja01_(nome) {
  * de novo pela tela de Centros veria a escolha desfeita na atualizacao
  * seguinte. A marca em Propriedades garante que so a primeira vez age.
  */
-function liberarCombustivelLoja01_() {
+function liberarCombustivelDasLojas_() {
   exigirExecucaoMutacao_();
   const props = PropertiesService.getDocumentProperties();
-  if (props.getProperty(PROP_LOJA01_LIBERADA_)) return 0;
+  // A trava guarda QUAIS lojas ja foram migradas. Uma trava booleana impediria
+  // a proxima loja de ser liberada numa planilha que ja rodou a migracao — e o
+  // sintoma seria "mexi no parametro e nao aconteceu nada".
+  const alvo = String(paramOuPadrao_('LOJAS_COM_COMBUSTIVEL', LOJAS_COM_COMBUSTIVEL_PADRAO_) || '');
+  if (String(props.getProperty(PROP_LOJAS_LIBERADAS_) || '') === alvo) return 0;
   const sheet = ss_().getSheetByName(ABAS.CENTROS);
   let liberadas = 0;
   if (sheet && sheet.getLastRow() >= 2) {
@@ -9122,7 +9182,7 @@ function liberarCombustivelLoja01_() {
     // mais caro do Apps Script, e o laço aqui percorre o cadastro inteiro.
     const nomesLiberados = [];
     nomes.forEach(function (l, i) {
-      if (!ehLoja01_(l[0])) return;
+      if (!lojaLiberadaParaCombustivel_(l[0])) return;
       if (textoPermite_(valores[i][0]) && String(valores[i][0] || '').trim() !== '') return;
       valores[i][0] = 'SIM';
       liberadas++;
@@ -9131,12 +9191,12 @@ function liberarCombustivelLoja01_() {
     if (liberadas) {
       sheet.getRange(2, COL_CENTRO.COMBUSTIVEL, n, 1).setValues(valores);
       registrarLog_('Combustível por loja',
-        nomesLiberados.join(', ') + ' = SIM (liberada na unificação V5.0)');
+        nomesLiberados.join(', ') + ' = SIM (parâmetro LOJAS_COM_COMBUSTIVEL)');
       CENTROS_EXEC_CACHE_ = null;
       CENTROS_COMBUSTIVEL_EXEC_ = null;
     }
   }
-  props.setProperty(PROP_LOJA01_LIBERADA_, new Date().toISOString());
+  props.setProperty(PROP_LOJAS_LIBERADAS_, alvo);
   return liberadas;
 }
 
@@ -13684,6 +13744,52 @@ function saldoAntesDe_(produto, inicio) {
  * estoque — abre o relatorio e e coluna propria, nao uma conta que ele tenha
  * de fazer somando linhas.
  */
+/**
+ * A ficha de estoque de UM produto: uma linha por dia, com o saldo ao fim dele.
+ *
+ * Era escrita so para o diesel, dentro do extrato do tanque. O Arla tinha
+ * apenas o movimento a movimento — util, mas nao e a tabela que se poe na
+ * frente de quem vai conferir, porque obriga a refazer a soma do dia.
+ *
+ * Dono unico de proposito: duas fichas escritas em lugares diferentes sao duas
+ * chances de uma somar o ajuste e a outra subtrair, e a divergencia so
+ * apareceria quando alguem comparasse os dois relatorios.
+ */
+function blocoDiaADiaTanque_(produto, janela) {
+  const m = movimentosDoTanque_(produto, janela);
+  const inicial = saldoAntesDe_(produto, janela.inicio);
+  if (!m.cargas.length && !m.baixas.length && !m.ajustes.length) return null;
+
+  const dias = {};
+  function diaDe(data, campo, litros) {
+    const chave = isoDoDia_(data);
+    if (!chave) return;
+    if (!dias[chave]) dias[chave] = { data: data, entrada: 0, baixa: 0, ajuste: 0 };
+    dias[chave][campo] += litros;
+  }
+  m.cargas.forEach(function (c) { diaDe(c.data, 'entrada', c.litros); });
+  m.baixas.forEach(function (b) { diaDe(b.data, 'baixa', b.litros); });
+  m.ajustes.forEach(function (a) { diaDe(a.data, 'ajuste', a.litros); });
+
+  let saldo = inicial.litros;
+  const linhas = Object.keys(dias).sort().map(function (k) {
+    const d = dias[k];
+    saldo += d.entrada + d.ajuste - d.baixa;
+    return [formatarData_(d.data), d.entrada, d.baixa, d.ajuste, saldo];
+  }).reverse();
+
+  return {
+    titulo: 'Dia a dia — ' + produto,
+    subtitulo: 'Saldo ao fim de cada dia. Entradas e ajustes somam, baixa subtrai. ' +
+      'Saldo inicial ' + numBR_(inicial.litros, 1) + ' L.',
+    colunas: [col_('Dia', 'data'), col_('Entrou (L)', 'volume'),
+      col_('Baixa do estoque (L)', 'volume'), col_('Ajuste (L)', 'volume'),
+      col_('Saldo no fim do dia (L)', 'volume')],
+    linhas: linhas,
+    totais: [null, m.litrosEntrada, m.litrosBaixa, m.litrosAjuste, null],
+  };
+}
+
 function relatorioExtratoTanque_(periodoEscolhido) {
   const janela = intervaloDeDatas_(periodoEscolhido, periodoAtual_());
   const porProduto = PRODUTOS_BOMBA.map(function (produto) {
@@ -13698,41 +13804,14 @@ function relatorioExtratoTanque_(periodoEscolhido) {
       p.m.litrosAjuste, p.final.litros, p.final.valor];
   });
 
-  // Dia a dia do produto principal: e a ficha de estoque, a tabela que se
-  // poe na frente de quem vai conferir. Saldo ao fim de CADA dia, para a
-  // conferencia nao precisar refazer a conta.
-  const principal = porProduto[0];
-  const dias = {};
-  function diaDe(data, campo, litros) {
-    const chave = isoDoDia_(data);
-    if (!chave) return;
-    if (!dias[chave]) dias[chave] = { data: data, entrada: 0, baixa: 0, ajuste: 0 };
-    dias[chave][campo] += litros;
-  }
-  principal.m.cargas.forEach(function (c) { diaDe(c.data, 'entrada', c.litros); });
-  principal.m.baixas.forEach(function (b) { diaDe(b.data, 'baixa', b.litros); });
-  principal.m.ajustes.forEach(function (a) { diaDe(a.data, 'ajuste', a.litros); });
-  const chavesDia = Object.keys(dias).sort();
-  let saldoCorrente = principal.inicial.litros;
-  const linhasDia = chavesDia.map(function (k) {
-    const d = dias[k];
-    saldoCorrente += d.entrada + d.ajuste - d.baixa;
-    return [formatarData_(d.data), d.entrada, d.baixa, d.ajuste, saldoCorrente];
-  }).reverse();
-
+  // Uma ficha por PRODUTO, nao so a do principal: o Arla tem estoque, carga e
+  // baixa como o diesel, e so o diesel tinha a ficha. Pedido do usuario, e e o
+  // que torna os dois extratos comparaveis.
   const blocos = [];
-  if (linhasDia.length) {
-    blocos.push({
-      titulo: 'Dia a dia — ' + principal.produto,
-      subtitulo: 'Saldo ao fim de cada dia. Entradas e ajustes somam, baixa subtrai.',
-      colunas: [col_('Dia', 'data'), col_('Entrou (L)', 'volume'),
-        col_('Baixa do estoque (L)', 'volume'), col_('Ajuste (L)', 'volume'),
-        col_('Saldo no fim do dia (L)', 'volume')],
-      linhas: linhasDia,
-      totais: [null, principal.m.litrosEntrada, principal.m.litrosBaixa,
-        principal.m.litrosAjuste, null],
-    });
-  }
+  PRODUTOS_BOMBA.forEach(function (produto) {
+    const bloco = blocoDiaADiaTanque_(produto, janela);
+    if (bloco) blocos.push(bloco);
+  });
   const cargasTodas = [];
   porProduto.forEach(function (p) {
     p.m.cargas.forEach(function (c) {
@@ -23832,22 +23911,6 @@ function webPreventivaSalvarPlano(token, linhas) {
 // 21_SemKm.gs
 // ==========================================================================
 
-/**
- * Veículos SEM KM (carreta).
- *
- * Carreta não tem motor nem odômetro: quem roda é o cavalo, e o KM do conjunto
- * já é o dele (ver o relatório de conjuntos). Pedir leitura dela só produzia
- * número inventado — e a
- * pendência "abasteceu e não registrou KM" toda vez que a carreta frigorífica
- * abastecia o aparelho de frio.
- *
- * A regra vem do parâmetro SEM_KM, uma lista de termos separados por vírgula.
- * Um veículo é "sem KM" quando:
- *   - a CATEGORIA contém um dos termos ("Carreta Normal", "Carreta Frigorifica"); ou
- *   - a DESCRIÇÃO começa com um dos termos ("CARRETA BAU 3 EIXOS").
- * Na descrição vale só o começo: "CAVALO P/ CARRETA" é cavalo, e tem KM.
- */
-const SEM_KM_PADRAO_ = 'Carreta';
 
 function termosSemKm_() {
   return String(paramOuPadrao_('SEM_KM', SEM_KM_PADRAO_) || '')
@@ -23973,6 +24036,12 @@ function relatorioExtratoArla_(centro, categoria, placa, periodoEscolhido) {
     });
   }
 
+  // A mesma ficha de estoque que o diesel tem, pelo mesmo dono: era isto que
+  // faltava para os dois extratos serem comparaveis. O movimento a movimento
+  // continua logo abaixo — ele responde "o que aconteceu neste dia?", que a
+  // ficha por dia nao responde.
+  const ficha = blocoDiaADiaTanque_(PRODUTO_ARLA, janela);
+  if (ficha) blocos.push(ficha);
   const tanque = blocoTanqueArla_(janela);
   if (tanque) blocos.push(tanque);
 
