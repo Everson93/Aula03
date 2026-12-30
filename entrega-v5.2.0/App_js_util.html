@@ -1,0 +1,161 @@
+  // ------------------------------------------------------------ utilidades
+  function el(id) { return document.getElementById(id); }
+  function esc(t) {
+    return String(t == null ? '' : t).replace(/[&<>"']/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
+  }
+  /**
+   * Argumento de texto para um handler inline: onclick="f(' + jsArg(v) + ')".
+   * esc() sozinho NÃO protege aqui: o navegador decodifica as entidades do
+   * atributo antes de rodar o JS, então um apóstrofo no dado fecharia a string.
+   * JSON.stringify gera um literal JS válido e esc() o torna seguro no atributo.
+   */
+  function jsArg(v) {
+    return esc(JSON.stringify(String(v == null ? '' : v)));
+  }
+  function brl(n, casas) {
+    return 'R$ ' + Number(n || 0).toLocaleString('pt-BR', {
+      minimumFractionDigits: casas === undefined ? 2 : casas,
+      maximumFractionDigits: casas === undefined ? 2 : casas
+    });
+  }
+  function num(n, casas) {
+    return Number(n || 0).toLocaleString('pt-BR', {
+      minimumFractionDigits: casas || 0, maximumFractionDigits: casas || 0
+    });
+  }
+  function dataBR(iso) {
+    var p = String(iso).split('-');
+    return p[2] + '/' + p[1] + '/' + p[0];
+  }
+  /**
+   * Os tipos aqui têm de ser os MESMOS que o servidor conhece no PDF e na
+   * planilha. 'litros' e 'media' faltavam: a coluna caía no `default` e saía
+   * como número cru — "14902.1" —, que em pt-BR se lê como milhar. Não dava
+   * erro: mentia, e só na tela, enquanto o PDF saía certo.
+   */
+  function formatar(valor, tipo) {
+    if (valor === null || valor === undefined || valor === '') return '';
+    switch (tipo) {
+      case 'moeda': return brl(valor);
+      case 'moeda3': return brl(valor, 3);
+      case 'numero': return num(valor);
+      case 'decimal': return num(valor, 2) + '%';
+      case 'litros': return num(valor, 3);
+      case 'volume': return num(valor, 1);
+      case 'media': return num(valor, 2);
+      default: return esc(valor);
+    }
+  }
+  function numerico(tipo) {
+    return ['moeda', 'moeda3', 'numero', 'decimal', 'litros', 'volume', 'media']
+      .indexOf(tipo) !== -1;
+  }
+  // Mensagens que o servidor (sessaoPorToken_) lança quando o login não vale mais.
+  function ehErroDeSessao(texto) {
+    return /sess[aã]o (expirou|ausente)|Entre novamente/i.test(String(texto || ''));
+  }
+  function voltarAoLogin(mensagem) {
+    TOKEN = ''; SESSAO = null;
+    try { sessionStorage.removeItem('tokenFrota'); } catch (e) {}
+    el('status').style.display = 'none';
+    mostrarLogin(mensagem);
+  }
+
+  var LIMITE_INATIVIDADE_MS = 2 * 60 * 60 * 1000;
+  var ULTIMA_ATIVIDADE = Date.now();
+  ['click', 'keydown', 'touchstart', 'scroll'].forEach(function (ev) {
+    document.addEventListener(ev, function () { ULTIMA_ATIVIDADE = Date.now(); }, { passive: true, capture: true });
+  });
+  setInterval(function () {
+    if (TOKEN && Date.now() - ULTIMA_ATIVIDADE > LIMITE_INATIVIDADE_MS) {
+      var antigo = TOKEN;
+      voltarAoLogin('Sessão encerrada após 2 horas sem uso. Entre novamente.');
+      google.script.run.webLogout(antigo);
+    }
+  }, 60 * 1000);
+
+  function status(texto, erro) {
+    if (erro && TOKEN && ehErroDeSessao(texto)) { voltarAoLogin(texto); return; }
+    var barra = el('status');
+    barra.textContent = texto;
+    barra.className = erro ? 'erro' : '';
+    barra.style.display = 'block';
+    if (!erro) setTimeout(function () { barra.style.display = 'none'; }, 7000);
+  }
+  function statusHtml(html) {
+    var barra = el('status');
+    barra.innerHTML = html;
+    barra.className = '';
+    barra.style.display = 'block';
+  }
+  function carregando(mensagem) {
+    el('tela').innerHTML = '<div class="carregando">' + esc(mensagem || 'carregando…') + '</div>';
+  }
+  function falha(erro) {
+    if (TOKEN && ehErroDeSessao(erro.message)) { voltarAoLogin(erro.message); return; }
+    el('tela').innerHTML = '<div class="erro-caixa">' + esc(erro.message) + '</div>';
+  }
+
+  /** Monta uma tabela a partir do formato devolvido pela API. */
+  /**
+   * opcoes.html libera HTML na celula. E opt-in de proposito: por padrao tudo
+   * passa por esc(), e so a lista de veiculos — cujo conteudo o proprio app monta
+   * — pede o botao de editar.
+   */
+  function col(titulo, tipo) { return { titulo: titulo, tipo: tipo || 'texto' }; }
+
+  function tabela(dados, vazio, opcoes) {
+    var permitirHtml = !!(opcoes && opcoes.html);
+    // Linha de bloco: primeira celula preenchida e a segunda vazia. E como o
+    // relatorio de manutencao separa "cabecalho do veiculo" das linhas de servico
+    // sem precisar de um formato de dados diferente.
+    var destacarBloco = !!(opcoes && opcoes.destacarBloco);
+    // Título da tabela. Sem ele, duas tabelas seguidas (mês e semana, por
+    // exemplo) aparecem como dois blocos idênticos sem nada que diga qual é
+    // qual — foi a queixa que criou isto.
+    var titulo = dados && dados.titulo && !(opcoes && opcoes.semTitulo)
+      ? '<h3 style="margin:16px 0 6px;font-size:14px">' + esc(dados.titulo) + '</h3>' +
+        (dados.subtitulo ? '<div class="sub2" style="margin:-4px 0 8px">' +
+          esc(dados.subtitulo) + '</div>' : '')
+      : '';
+    if (!dados || !dados.linhas || !dados.linhas.length) {
+      return titulo + '<div class="cartao">' + esc(vazio || 'Nada para mostrar.') + '</div>';
+    }
+    var cabecalho = dados.colunas.map(function (c) {
+      return '<th class="' + (numerico(c.tipo) ? 'num' : '') + '">' + esc(c.titulo) + '</th>';
+    }).join('');
+
+    var corpo = dados.linhas.map(function (linha) {
+      var ehBloco = destacarBloco && linha.length > 1 &&
+        String(linha[0] || '') !== '' && String(linha[1] || '') === '';
+      return '<tr' + (ehBloco ? ' style="background:#FFF4EC;font-weight:800"' : '') + '>' +
+        linha.map(function (valor, i) {
+        var tipo = dados.colunas[i] ? dados.colunas[i].tipo : 'texto';
+        var ehBotao = permitirHtml && i === linha.length - 1 &&
+          typeof valor === 'string' && valor.indexOf('<button') === 0;
+        return '<td class="' + (numerico(tipo) ? 'num' : '') + '">' +
+          (ehBotao ? valor : formatar(valor, tipo)) + '</td>';
+      }).join('') + '</tr>';
+    }).join('');
+
+    // TOTAL de uma tabela com UMA linha só repete a linha, em negrito. É o
+    // que fazia o relatório parecer duplicado.
+    var rodape = '';
+    if (dados.totais && dados.totais.length && dados.linhas.length > 1) {
+      rodape = '<tfoot><tr>' + dados.colunas.map(function (c, i) {
+        var valor = dados.totais[i];
+        var texto = i === 0 && (valor === null || valor === undefined)
+          ? 'TOTAL' : formatar(valor, c.tipo);
+        return '<td class="' + (numerico(c.tipo) ? 'num' : '') + '">' + texto + '</td>';
+      }).join('') + '</tr></tfoot>';
+    }
+
+    return titulo + '<div class="cartao" style="padding:0;overflow:hidden">' +
+      '<div class="rolagem"><table><thead><tr>' + cabecalho + '</tr></thead>' +
+      '<tbody>' + corpo + '</tbody>' + rodape + '</table></div></div>' +
+      '<div class="contagem">' + dados.linhas.length + ' linha(s)' +
+      (dados.mensagem ? ' • ' + esc(dados.mensagem) : '') + '</div>';
+  }
+
